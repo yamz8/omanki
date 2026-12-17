@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // The four grades, each labelled with when it would bring the card back. Both
@@ -10,8 +11,8 @@ Row {
   id: root
 
   property var reviewer: null
-  property color foreground: Color.foreground
-  property color urgent: Color.urgent
+  property color foreground: Commons.Color.foreground
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
   property real fontSize: Style.font.bodySmall
   property real captionSize: Style.font.caption
@@ -43,9 +44,9 @@ Row {
         text: modelData.label
         bordered: true
         foreground: modelData.tone === "urgent" ? root.urgent
-                  : modelData.tone === "accent" ? Color.accent
+                  : modelData.tone === "accent" ? Commons.Color.accent
                   : root.foreground
-        accent: modelData.tone === "urgent" ? root.urgent : Color.accent
+        accent: modelData.tone === "urgent" ? root.urgent : Commons.Color.accent
         fontFamily: root.fontFamily
         fontSize: root.fontSize
         onClicked: if (root.reviewer) root.reviewer.answer(modelData.grade)

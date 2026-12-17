@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Anki.js" as Anki
 
@@ -31,8 +32,8 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   // review | stats. The overlay has room for a third (the composer); the panel
@@ -212,7 +213,7 @@ Panel {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: String(root.pending)
-                color: root.pending > 0 ? Color.accent : root.foreground
+                color: root.pending > 0 ? Commons.Color.accent : root.foreground
                 opacity: root.pending > 0 ? 1.0 : 0.4
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.title
@@ -254,7 +255,7 @@ Panel {
             tabs: stats.tabs
             current: root.statsTab
             foreground: root.foreground
-            accent: Color.accent
+            accent: Commons.Color.accent
             fontFamily: root.fontFamily
             onSelected: function(i) { root.statsTab = i }
           }
@@ -267,7 +268,7 @@ Panel {
           stats: reviewer.deckStats
           tab: root.statsTab
           foreground: root.foreground
-          accent: Color.accent
+          accent: Commons.Color.accent
           urgent: root.urgent
           fontFamily: root.fontFamily
           onRestoreRequested: root.restoreLeeches()
@@ -287,7 +288,7 @@ Panel {
           tags: root.tags
           active: root.opened
           foreground: root.foreground
-          accent: Color.accent
+          accent: Commons.Color.accent
           urgent: root.urgent
           fontFamily: root.fontFamily
         }

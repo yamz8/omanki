@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Anki.js" as Anki
 
@@ -21,10 +22,10 @@ Item {
   property bool opened: false
 
   property string fontFamily: Style.font.menuFamily
-  property color background: Color.menu.background
-  property color foreground: Color.menu.text
-  property color border: Color.menu.border
-  property color scrim: Color.menu.scrim
+  property color background: Commons.Color.menu.background
+  property color foreground: Commons.Color.menu.text
+  property color border: Commons.Color.menu.border
+  property color scrim: Commons.Color.menu.scrim
   property var borderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
   readonly property int cornerRadius: Style.cornerRadius
   readonly property int contentMargin: Style.spacing.panelPadding
@@ -293,7 +294,7 @@ Item {
                   textFormat: Text.PlainText
                   anchors.verticalCenter: parent.verticalCenter
                   text: String(reviewer.stats ? reviewer.stats.pending : 0)
-                  color: (reviewer.stats && reviewer.stats.pending > 0) ? Color.accent : root.foreground
+                  color: (reviewer.stats && reviewer.stats.pending > 0) ? Commons.Color.accent : root.foreground
                   opacity: (reviewer.stats && reviewer.stats.pending > 0) ? 1.0 : 0.4
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.heading
@@ -335,7 +336,7 @@ Item {
               tabs: statsView.tabs
               current: root.statsTab
               foreground: root.foreground
-              accent: Color.accent
+              accent: Commons.Color.accent
               fontFamily: root.fontFamily
               onSelected: function(i) { root.statsTab = i }
             }
@@ -355,8 +356,8 @@ Item {
             tags: root.tags
             active: root.opened
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
             // The whole point of the fullscreen surface: a card you can read
             // from across the desk, in a face that holds still between answers.
@@ -370,7 +371,7 @@ Item {
             visible: root.mode === "review" && reviewer.phase === "reviewing" && reviewer.revealed
             reviewer: reviewer
             foreground: root.foreground
-            urgent: Color.urgent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
             fontSize: Style.font.body
             captionSize: Style.font.bodySmall
@@ -383,8 +384,8 @@ Item {
             stats: reviewer.deckStats
             tab: root.statsTab
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
           }
 
@@ -394,8 +395,8 @@ Item {
             visible: root.mode === "add"
             reviewer: reviewer
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
             onDismissed: root.showReview()
           }

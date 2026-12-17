@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Anki.js" as Anki
 
 // The study session: owns the deck, the scheduling progress, and the queue,
@@ -54,9 +55,9 @@ Item {
   // a card revealed while nobody is looking at it.
   property bool active: false
 
-  property color foreground: Color.foreground
-  property color accent: Color.accent
-  property color urgent: Color.urgent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
 
   // How big the card reads and how much room it holds are the host's call, the
