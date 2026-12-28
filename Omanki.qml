@@ -60,8 +60,8 @@ Item {
   readonly property int lapsePercent:
       Anki.sanePerDay(root.pluginSettings.lapsePercent, Anki.LAPSE_PERCENT)
 
-  // review | stats | add. The overlay is the surface with room for more than
-  // one card, so it is the one that gets the other two.
+  // review | stats | add | browse. The overlay is the surface with room for
+  // more than one card, so it is the one that gets the other three.
   property string mode: "review"
 
   // What `l` last did, shown under the statistics for a few seconds. Restoring
@@ -143,6 +143,12 @@ Item {
     Qt.callLater(function() { composer.focusFirst() })
   }
 
+  function showBrowse() {
+    root.mode = "browse"
+    browser.reset()
+    Qt.callLater(function() { browser.focusFirst() })
+  }
+
   function dismiss() {
     root.close()
     if (root.shell && typeof root.shell.hide === "function")
@@ -216,7 +222,7 @@ Item {
             case Qt.Key_Return:
             case Qt.Key_Enter:
               // The composer owns typing, so these must reach its fields.
-              if (root.mode === "add") return
+              if (root.mode === "add" || root.mode === "browse") return
               // Reveal, then grade Good — the same two presses Anki trains
               // into your hands.
               reviewer.activate(); event.accepted = true; return
@@ -224,11 +230,12 @@ Item {
 
           // Everything below is a letter or digit, which in the composer is
           // someone typing a card rather than issuing a command.
-          if (root.mode === "add") return
+          if (root.mode === "add" || root.mode === "browse") return
 
           var k = event.text ? event.text.toLowerCase() : ""
           if (k === "s") root.mode = (root.mode === "stats" ? "review" : "stats")
           else if (k === "a") root.showAdd()
+          else if (k === "/") root.showBrowse()
           // Restoring is offered wherever the leech count is, which is the
           // statistics — so this one is handled before the bail-out that keeps
           // the grade keys to the review surface.
@@ -333,6 +340,7 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               text: root.mode === "stats" ? strings.f("section.statistics")
                   : root.mode === "add" ? strings.f("section.add")
+                  : root.mode === "browse" ? strings.f("section.cards")
                   : Anki.sectionLabel(reviewer.phase, reviewer.currentState, root.tags, strings)
               foreground: root.foreground
               fontFamily: root.fontFamily
@@ -413,6 +421,21 @@ Item {
             onDismissed: root.showReview()
           }
 
+          CardBrowser {
+            id: browser
+            width: parent.width
+            visible: root.mode === "browse"
+            cards: reviewer.deck
+            progress: reviewer.progress
+            // Tall enough to scan a screenful, short enough that the card
+            // around it still sits inside the screen.
+            listHeight: Math.round(panel.height * 0.5)
+            foreground: root.foreground
+            accent: Commons.Color.accent
+            fontFamily: root.fontFamily
+            onDismissed: root.showReview()
+          }
+
           Text {
             textFormat: Text.PlainText
             width: parent.width
@@ -429,7 +452,7 @@ Item {
                   ? [strings.f("hint.grade"), strings.f("hint.good")]
                   : [strings.f("hint.reveal")]
               if (reviewer.canUndo) hints.push(strings.f("hint.undo"))
-              hints.push(strings.f("hint.stats"), strings.f("hint.add"), strings.f("hint.close"))
+              hints.push(strings.f("hint.stats"), strings.f("hint.add"), strings.f("hint.search"), strings.f("hint.close"))
               return hints.join(Anki.SEPARATOR)
             }
             color: root.foreground
@@ -448,7 +471,7 @@ Item {
               var hints = root.restoreNotice ? [root.restoreNotice] : []
               hints.push(strings.f("hint.tabs"), strings.f("hint.backToReview"))
               if (reviewer.deckStats && reviewer.deckStats.suspended > 0) hints.push(strings.f("hint.restoreLeeches"))
-              hints.push(strings.f("hint.addCard"), strings.f("hint.close"))
+              hints.push(strings.f("hint.addCard"), strings.f("hint.search"), strings.f("hint.close"))
               return hints.join(Anki.SEPARATOR)
             }
             color: root.foreground

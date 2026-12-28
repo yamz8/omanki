@@ -8,6 +8,12 @@
   "add.tags": "Tags, comma separated (optional)",
   "bar.nothingDue": "omanki — nothing due",
   "bar.pending": { "one": "%1 card to review", "other": "%1 cards to review" },
+  "browse.emptyDeck": "The deck is empty.",
+  "browse.hint": "type to filter  ·  ↑ ↓ move  ·  esc back to review",
+  "browse.matches": { "one": "%2 of %1 card", "other": "%2 of %1 cards" },
+  "browse.noMatch": "No card matches.",
+  "browse.search": "Search the deck",
+  "browse.suspended": "suspended",
   "empty.filtered": {
     "one": "No cards match %2.\n%1 card in the deck.",
     "other": "No cards match %2.\n%1 cards in the deck."
@@ -43,6 +49,7 @@
   "hint.grade": "1-4 grade",
   "hint.restoreLeeches": "l restore leeches",
   "hint.reveal": "space reveal",
+  "hint.search": "/ search",
   "hint.stats": "s stats",
   "hint.statsToRestore": "s stats to restore",
   "hint.tabs": "← → tabs",
@@ -69,6 +76,7 @@
     "other": "Leech — suspended after %1 lapses"
   },
   "section.add": "ADD A CARD",
+  "section.cards": "CARDS",
   "section.learning": "LEARNING",
   "section.new": "NEW",
   "section.relearning": "RELEARNING",

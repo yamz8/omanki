@@ -352,9 +352,9 @@ Item {
 
     // ---------------------------------------------------------- leeches
     //
-    // This is also the only place a suspended card can be found again: there is
-    // no card browser to go looking in, so the count and the way back have to
-    // be in the same view, or suspending would be a one-way door.
+    // This is also the only place a suspended card can be brought back from:
+    // the card browser marks one but changes nothing, so the count and the way
+    // back have to be in the same view, or suspending would be a one-way door.
     Column {
       id: leechTab
       width: parent.width
