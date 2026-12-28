@@ -60,6 +60,33 @@ never writes one unless you add a card through the `a` composer.
 The fullscreen overlay is summoned by a keybind, which you add yourself — see
 [Placing it and binding it](#placing-it-and-binding-it) below.
 
+## Importing an Anki deck
+
+omanki does not read `.apkg` files itself; that would mean SQLite and zip
+handling inside the shell. Instead the repo ships a small converter, and an
+agent skill that drives it:
+
+```bash
+python3 ~/.config/omarchy/plugins/yamz8.omanki/skills/apkg-to-omanki/convert.py \
+  shared-deck.apkg -o ~/.local/share/omanki/shared.json
+```
+
+Then point the `deck` setting at that file. It refuses to overwrite an existing
+file unless you pass `--force`, so it cannot replace your deck by accident.
+
+Add `--list` first to see the deck's fields. The first two become front and back
+unless you name others, which many shared decks need:
+`--front "Word" --back "Word Reading,Word Meaning"`.
+
+What comes across is text: those fields of each non-cloze note, plus tags. Images, audio, cloze notes and Anki's own scheduling do
+not, and the converter prints how many of each it left behind. A deck that
+lives on pictures will not survive the trip. Anything over the 256 KiB read
+cap is split into `-1`, `-2`, ... files, each a deck of its own. A newer
+package (`.anki21b`) needs Python 3.14+, `zstandard`, or the `zstd` command.
+
+With Claude Code, or any agent that reads `SKILL.md`, you can instead say
+"convert this .apkg for omanki" and let it run the same script.
+
 ## Placing it and binding it
 
 `omarchy plugin add --enable` offers to place the bar widget. If you skipped
@@ -117,6 +144,7 @@ same restart clears it.
 | `h` `l` | Move between statistics tabs (bar panel only) |
 | `l` | Restore suspended leeches (overlay) |
 | `a` | Add a card (overlay only) |
+| `/` | Search the deck (overlay only) |
 | `r` | Reload the deck from disk |
 | `esc` | Close |
 
@@ -191,9 +219,9 @@ rather than letting the number be misread.
 says nothing about them, and in the panel the tab itself stays away. You get
 the count, how many are suspended, and a way to put every suspended card back:
 `l` in the overlay, or the button on the panel's leech tab. That is deliberately
-the same view as the count: there is no card browser to go hunting in, so the
-count and the way back have to be in one place or suspending would be a
-one-way door. Restoring keeps the leech mark, so a card that goes on lapsing is
+the same view as the count: `/` marks a suspended card but only looks things
+up, so the count and the way back have to be in one place or suspending would
+be a one-way door. Restoring keeps the leech mark, so a card that goes on lapsing is
 raised again at the next threshold rather than immediately.
 
 When a card becomes a leech mid-session, the surface says so at the moment it
@@ -212,6 +240,23 @@ exists, since a card is identified by its front and a duplicate would share one
 schedule and never be seen. What it does not preserve is your *formatting*: the
 file is reserialized at two-space indent, so hand-tuned whitespace does not
 survive an in-app add.
+
+## Searching the deck
+
+`/` in the overlay lists every card, face up, and typing narrows the list —
+the same shape as the shell's own keybinding list. A deck built from your own
+notes is a reference as much as a drill, and the answer you need right now is
+usually on a card that is not due for weeks.
+
+Every word you type has to appear somewhere in the front, the back or the
+tags, in any order; case and accents are ignored. Cards matching on the front
+come first. `↑` `↓` move through the list and wrap around at the ends, so `↑`
+straight after opening lands on the last card; `PgUp` `PgDn` jump a page.
+`esc` goes back to review.
+
+It searches the whole deck, not just the cards a `tags` filter lets into the
+session, and it is read-only: looking a card up does not count as reviewing it
+and leaves its schedule alone.
 
 ## Your deck
 
@@ -446,9 +491,9 @@ widget, so a key added to an existing entry needs `omarchy restart shell`.
 Omarchy 4 (Quattro) or newer. No network access and no privileged operations —
 the plugin is QML and JavaScript running inside the existing `omarchy-shell`
 process, and uses only the shell's own `qs.Ui` and `qs.Commons` modules.
-Audio cards additionally need the `QtMultimedia` QML module (the
-`qt6-multimedia` package), which ships with Omarchy's own Quickshell; text and
-image cards need nothing beyond the base install.
+Audio cards use `QtMultimedia` (the `qt6-multimedia` package), which Omarchy
+installs. It is loaded only for a deck that has audio, so without it the plugin
+still works and only the sound is missing.
 
 `node` is needed to run the test suite, but never to use the plugin.
 
@@ -529,6 +574,19 @@ Three things it does not touch, so remove them by hand if you want them gone:
 - your scheduling progress, at `~/.local/state/omarchy/omanki.json`
 - any keybind you added to `~/.config/hypr/bindings.lua`
 
+## Translations
+
+omanki follows the language picked under Setup > Region > Language, live. Its
+words are in `i18n/en.json`; a translation is another file beside it named for
+the Omarchy language code (`da.json`, `pt-BR.json`). Anything a translation
+leaves out falls back to English, so a partial one is worth having. Only
+English ships so far.
+
+Keep the `%1` holes, and give a counted string the plural forms the language
+uses. Then run `node tests/i18n.test.mjs`, which checks both.
+
+Cards are shown as you wrote them, and log messages stay in English.
+
 ## Tests
 
 The scheduler is deliberately free of QML types, so it runs under plain node:
@@ -595,9 +653,12 @@ write, so a fixed sleep tests the machine's mood rather than the plugin.
 | File | What it is |
 |------|------------|
 | `Anki.js` | Scheduling, deck parsing, settings, file I/O and media-validation snippets. No QML types. |
+| `Strings.qml` | The words, read from `i18n/` in the language Omarchy is set to. |
 | `Reviewer.qml` | The session: deck, progress, queue, persistence, card face. |
 | `GradeButtons.qml` | The four priced grade buttons, shared by both surfaces. |
+| `CardAudio.qml` | The clips on a card, loaded only for a deck that has any. |
 | `CardComposer.qml` | The add-a-card form behind `a`, in the overlay only. |
+| `CardBrowser.qml` | The searchable card list behind `/`, in the overlay only. |
 | `StatsView.qml` | The statistics behind `s` in the overlay, on one page. |
 | `PanelStats.qml` | The same numbers in tabs, for the width the bar panel has. |
 | `StatsTabs.qml` | The tab strip, which rides on the panel's section header. |
@@ -609,9 +670,10 @@ host owns sizing — so the rules and the review loop exist once rather than onc
 per surface.
 
 While a surface is on screen its session ticks every second, so a card due in
-a minute arrives on its own. While it is closed it ticks once a minute and
-re-reads both files, which is what keeps the bar's count honest when cards
-come due unattended or the other surface has been answering them.
+a minute arrives on its own. While the panel is closed it ticks once a minute
+and re-reads both files, which is what keeps the bar's count honest when cards
+come due unattended or the overlay has been answering them. The overlay shows
+nothing while closed, so it does nothing, and re-reads both when it opens.
 
 ## License
 

@@ -19,7 +19,7 @@ const source = readFileSync(join(here, "..", "Anki.js"), "utf8")
 
 const EXPORTS = [
   "parseDeck", "collectMediaFilenames", "attachMediaPaths", "mediaDirFor",
-  "MEDIA_VALIDATE_SH", "dirOf",
+  "MEDIA_VALIDATE_SH", "dirOf", "fileUrl", "hasAudio",
 ]
 const G = {}
 new Function("exports", `${source}\nfor (const k of ${JSON.stringify(EXPORTS)}) exports[k] = eval(k)`)(G)
@@ -47,14 +47,14 @@ group("parseDeck accepts media fields on a card")
 group("parseDeck refuses a media field that is a path, not a filename")
 {
   const hostile = [
-    "../../etc/passwd", "/etc/passwd", "sub/dir/file.png", "a\\b.png", "..", ".",
+    "a.png\nb.png", "../../etc/passwd", "/etc/passwd", "sub/dir/file.png", "a\\b.png", "..", ".",
   ]
   for (const name of hostile) {
     const deck = G.parseDeck(JSON.stringify({
       cards: [{ front: "f " + name, back: "b", frontImage: name }]
     }))
-    t(`"${name}" is dropped rather than kept`, deck.cards[0].frontImage === "")
-    t(`"${name}" does not cost the card its front/back`, deck.cards[0].front && deck.cards[0].back)
+    t(`${JSON.stringify(name)} is dropped rather than kept`, deck.cards[0].frontImage === "")
+    t(`${JSON.stringify(name)} does not cost the card its front/back`, deck.cards[0].front && deck.cards[0].back)
   }
 }
 
@@ -65,6 +65,20 @@ group("parseDeck leaves ordinary text-only cards exactly as before")
   t("front and back are unaffected", card.front === "Q" && card.back === "A")
   t("every media field defaults empty",
     card.frontImage === "" && card.backImage === "" && card.frontAudio === "" && card.backAudio === "")
+}
+
+group("a path becomes a URL that names the same file")
+{
+  for (const path of ["/home/a/media/50% off #1?.png", "/home/a/media/\u4eba.ogg", "/home/a/media/plain.jpg"])
+    t(path, fileURLToPath(G.fileUrl(path)) === path)
+  t("no path is no URL", G.fileUrl("") === "")
+}
+
+group("audio is loaded only for a deck that has some")
+{
+  t("a text deck has none", !G.hasAudio([{ front: "a" }]))
+  t("a filename that failed validation does not count", !G.hasAudio([{ frontAudio: "x.ogg", frontAudioPath: "" }]))
+  t("a playable clip counts", G.hasAudio([{ backAudioPath: "/m/x.ogg" }]))
 }
 
 group("collectMediaFilenames")

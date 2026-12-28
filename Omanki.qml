@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Wayland
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Anki.js" as Anki
 
@@ -15,16 +16,18 @@ import "Anki.js" as Anki
 Item {
   id: root
 
+  Strings { id: strings }
+
   property var shell: null
   property var manifest: null
 
   property bool opened: false
 
   property string fontFamily: Style.font.menuFamily
-  property color background: Color.menu.background
-  property color foreground: Color.menu.text
-  property color border: Color.menu.border
-  property color scrim: Color.menu.scrim
+  property color background: Commons.Color.menu.background
+  property color foreground: Commons.Color.menu.text
+  property color border: Commons.Color.menu.border
+  property color scrim: Commons.Color.menu.scrim
   property var borderSpec: Border.surfaceSpec("menu", "border", border, Math.max(1, Style.space(2)))
   readonly property int cornerRadius: Style.cornerRadius
   readonly property int contentMargin: Style.spacing.panelPadding
@@ -57,26 +60,28 @@ Item {
   readonly property int lapsePercent:
       Anki.sanePerDay(root.pluginSettings.lapsePercent, Anki.LAPSE_PERCENT)
 
-  // review | stats | add. The overlay is the surface with room for more than
-  // one card, so it is the one that gets the other two.
+  // review | stats | add | browse. The overlay is the surface with room for
+  // more than one card, so it is the one that gets the other three.
   property string mode: "review"
 
   // What `l` last did, shown under the statistics for a few seconds. Restoring
   // nothing is worth saying too: the alternative is a key that appears to do
   // nothing on a deck whose leeches are only flagged and not suspended.
-  property string restoreNotice: ""
+  // How many the last restore brought back; -1 when there is nothing to say.
+  property int restoredCount: -1
+  readonly property string restoreNotice: root.restoredCount < 0 ? ""
+      : root.restoredCount === 0 ? strings.f("leech.restoredNone")
+      : strings.fn("leech.restored", root.restoredCount)
 
   Timer {
     id: restoreNoticeTimer
     interval: 6000
-    onTriggered: root.restoreNotice = ""
+    onTriggered: root.restoredCount = -1
   }
 
   function restoreLeeches() {
     var n = reviewer.restoreLeeches()
-    root.restoreNotice = n > 0
-        ? (n === 1 ? "1 card restored" : n + " cards restored")
-        : "No suspended cards to restore"
+    root.restoredCount = n
     restoreNoticeTimer.restart()
   }
 
@@ -138,6 +143,12 @@ Item {
     Qt.callLater(function() { composer.focusFirst() })
   }
 
+  function showBrowse() {
+    root.mode = "browse"
+    browser.reset()
+    Qt.callLater(function() { browser.focusFirst() })
+  }
+
   function dismiss() {
     root.close()
     if (root.shell && typeof root.shell.hide === "function")
@@ -189,7 +200,9 @@ Item {
 
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
-          switch (event.key) {
+          // Left and Right swap in a right-to-left language, where the tabs do.
+          var key = Util.readingKey(event)
+          switch (key) {
             case Qt.Key_Escape:
               // Back out one level first: leaving the deck entirely because
               // someone wanted out of the stats would be a rude surprise.
@@ -201,7 +214,7 @@ Item {
               // a form move the caret — falling through without accepting is
               // what lets them reach it.
               if (root.mode === "stats") {
-                root.stepTab(event.key === Qt.Key_Right ? 1 : -1)
+                root.stepTab(key === Qt.Key_Right ? 1 : -1)
                 event.accepted = true
               }
               return
@@ -209,7 +222,7 @@ Item {
             case Qt.Key_Return:
             case Qt.Key_Enter:
               // The composer owns typing, so these must reach its fields.
-              if (root.mode === "add") return
+              if (root.mode === "add" || root.mode === "browse") return
               // Reveal, then grade Good — the same two presses Anki trains
               // into your hands.
               reviewer.activate(); event.accepted = true; return
@@ -217,11 +230,12 @@ Item {
 
           // Everything below is a letter or digit, which in the composer is
           // someone typing a card rather than issuing a command.
-          if (root.mode === "add") return
+          if (root.mode === "add" || root.mode === "browse") return
 
           var k = event.text ? event.text.toLowerCase() : ""
           if (k === "s") root.mode = (root.mode === "stats" ? "review" : "stats")
           else if (k === "a") root.showAdd()
+          else if (k === "/") root.showBrowse()
           // Restoring is offered wherever the leech count is, which is the
           // statistics — so this one is handled before the bail-out that keeps
           // the grade keys to the review surface.
@@ -240,6 +254,10 @@ Item {
       }
 
       Item {
+        // Right-to-left languages read the card mirrored. The bar panel gets
+        // this from KeyboardPanel; a window of our own has to ask for it.
+        LayoutMirroring.enabled: Commons.I18n.rightToLeft
+        LayoutMirroring.childrenInherit: true
         anchors.fill: parent
         anchors.topMargin: card.contentTopInset
         anchors.rightMargin: card.contentRightInset
@@ -255,12 +273,12 @@ Item {
             width: parent.width
             title: "omanki"
             meta: {
-              if (reviewer.phase === "loading") return "Loading"
-              if (reviewer.phase === "error") return "Deck error"
-              if (reviewer.phase === "empty") return "Empty deck"
+              if (reviewer.phase === "loading") return strings.f("hero.loading")
+              if (reviewer.phase === "error") return strings.f("hero.deckError")
+              if (reviewer.phase === "empty") return strings.f("hero.emptyDeck")
               var s = reviewer.stats
-              if (!s.pending) return s.total + " card" + (s.total === 1 ? "" : "s") + "  ·  all caught up"
-              return s.due + " due  ·  " + s.fresh + " new"
+              if (!s.pending) return strings.fn("stats.cards", s.total) + Anki.SEPARATOR + strings.f("hero.caughtUp")
+              return strings.fn("hero.due", s.due) + Anki.SEPARATOR + strings.fn("stats.new", s.fresh)
             }
             foreground: root.foreground
             fontFamily: root.fontFamily
@@ -283,7 +301,7 @@ Item {
                   textFormat: Text.PlainText
                   anchors.verticalCenter: parent.verticalCenter
                   visible: reviewer.answered > 0
-                  text: "Done " + reviewer.answered
+                  text: strings.fn("hero.answered", reviewer.answered)
                   color: root.foreground
                   opacity: 0.5
                   font.family: root.fontFamily
@@ -293,8 +311,8 @@ Item {
                 Text {
                   textFormat: Text.PlainText
                   anchors.verticalCenter: parent.verticalCenter
-                  text: String(reviewer.stats ? reviewer.stats.pending : 0)
-                  color: (reviewer.stats && reviewer.stats.pending > 0) ? Color.accent : root.foreground
+                  text: strings.n(reviewer.stats ? reviewer.stats.pending : 0)
+                  color: (reviewer.stats && reviewer.stats.pending > 0) ? Commons.Color.accent : root.foreground
                   opacity: (reviewer.stats && reviewer.stats.pending > 0) ? 1.0 : 0.4
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.heading
@@ -321,9 +339,10 @@ Item {
               textFormat: Text.PlainText
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
-              text: root.mode === "stats" ? "STATISTICS"
-                  : root.mode === "add" ? "ADD A CARD"
-                  : Anki.sectionLabel(reviewer.phase, reviewer.currentState, root.tags)
+              text: root.mode === "stats" ? strings.f("section.statistics")
+                  : root.mode === "add" ? strings.f("section.add")
+                  : root.mode === "browse" ? strings.f("section.cards")
+                  : Anki.sectionLabel(reviewer.phase, reviewer.currentState, root.tags, strings)
               foreground: root.foreground
               fontFamily: root.fontFamily
             }
@@ -336,7 +355,7 @@ Item {
               tabs: statsView.tabs
               current: root.statsTab
               foreground: root.foreground
-              accent: Color.accent
+              accent: Commons.Color.accent
               fontFamily: root.fontFamily
               onSelected: function(i) { root.statsTab = i }
             }
@@ -355,9 +374,11 @@ Item {
             lapsePercent: root.lapsePercent
             tags: root.tags
             active: root.opened
+            // Nothing here is visible while closed; the bar keeps the count.
+            liveWhenClosed: false
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
             // The whole point of the fullscreen surface: a card you can read
             // from across the desk, in a face that holds still between answers.
@@ -371,7 +392,7 @@ Item {
             visible: root.mode === "review" && reviewer.phase === "reviewing" && reviewer.revealed
             reviewer: reviewer
             foreground: root.foreground
-            urgent: Color.urgent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
             fontSize: Style.font.body
             captionSize: Style.font.bodySmall
@@ -384,8 +405,8 @@ Item {
             stats: reviewer.deckStats
             tab: root.statsTab
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
             fontFamily: root.fontFamily
           }
 
@@ -395,8 +416,23 @@ Item {
             visible: root.mode === "add"
             reviewer: reviewer
             foreground: root.foreground
-            accent: Color.accent
-            urgent: Color.urgent
+            accent: Commons.Color.accent
+            urgent: Commons.Color.urgent
+            fontFamily: root.fontFamily
+            onDismissed: root.showReview()
+          }
+
+          CardBrowser {
+            id: browser
+            width: parent.width
+            visible: root.mode === "browse"
+            cards: reviewer.deck
+            progress: reviewer.progress
+            // Tall enough to scan a screenful, short enough that the card
+            // around it still sits inside the screen.
+            listHeight: Math.round(panel.height * 0.5)
+            foreground: root.foreground
+            accent: Commons.Color.accent
             fontFamily: root.fontFamily
             onDismissed: root.showReview()
           }
@@ -410,11 +446,16 @@ Item {
             // The leech notice replaces the hints rather than crowding in
             // beside them: a card has just been taken out of the rotation, and
             // for those few seconds that is the more useful thing to read.
-            text: reviewer.leechNotice
-                ? reviewer.leechNotice + "  ·  s stats to restore"
-                : (reviewer.revealed ? "1-4 grade  ·  space good" : "space reveal")
-                  + (reviewer.canUndo ? "  ·  u undo" : "")
-                  + "  ·  s stats  ·  a add  ·  esc close"
+            text: {
+              if (reviewer.leechNotice)
+                return reviewer.leechNotice + Anki.SEPARATOR + strings.f("hint.statsToRestore")
+              var hints = reviewer.revealed
+                  ? [strings.f("hint.grade"), strings.f("hint.good")]
+                  : [strings.f("hint.reveal")]
+              if (reviewer.canUndo) hints.push(strings.f("hint.undo"))
+              hints.push(strings.f("hint.stats"), strings.f("hint.add"), strings.f("hint.search"), strings.f("hint.close"))
+              return hints.join(Anki.SEPARATOR)
+            }
             color: root.foreground
             opacity: 0.4
             font.family: root.fontFamily
@@ -427,10 +468,13 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             visible: root.mode === "stats"
-            text: (root.restoreNotice ? root.restoreNotice + "  ·  " : "")
-                + "← → tabs  ·  s back to review"
-                + (reviewer.deckStats && reviewer.deckStats.suspended > 0 ? "  ·  l restore leeches" : "")
-                + "  ·  a add a card  ·  esc close"
+            text: {
+              var hints = root.restoreNotice ? [root.restoreNotice] : []
+              hints.push(strings.f("hint.tabs"), strings.f("hint.backToReview"))
+              if (reviewer.deckStats && reviewer.deckStats.suspended > 0) hints.push(strings.f("hint.restoreLeeches"))
+              hints.push(strings.f("hint.addCard"), strings.f("hint.search"), strings.f("hint.close"))
+              return hints.join(Anki.SEPARATOR)
+            }
             color: root.foreground
             opacity: 0.4
             font.family: root.fontFamily

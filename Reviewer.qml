@@ -1,8 +1,8 @@
 import QtQuick
-import QtMultimedia
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Anki.js" as Anki
 
 // The study session: owns the deck, the scheduling progress, and the queue,
@@ -10,6 +10,8 @@ import "Anki.js" as Anki
 // and drives it with reveal()/answer(); everything else lives here.
 Item {
   id: root
+
+  Strings { id: strings }
 
   // Absolute path to the deck the user authors, and the directory the
   // scheduling progress is written to.
@@ -60,9 +62,14 @@ Item {
   // a card revealed while nobody is looking at it.
   property bool active: false
 
-  property color foreground: Color.foreground
-  property color accent: Color.accent
-  property color urgent: Color.urgent
+  // Whether to keep the numbers current while off screen. The bar shows a count
+  // that way and needs it; a surface that shows nothing when closed does not,
+  // and catches up from disk when it opens.
+  property bool liveWhenClosed: true
+
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
 
   // How big the card reads and how much room it holds are the host's call, the
@@ -78,7 +85,8 @@ Item {
   readonly property var cards: Anki.filterByTags(root.deck, root.tags)
   property var progress: Anki.emptyProgress()
   property var queue: []
-  property string deckError: ""
+  // The { code, values } of what is wrong with the deck, or null.
+  property var deckFailure: null
   property bool loaded: false
 
   // Answered in this sitting, which is the only number that tells you whether
@@ -110,7 +118,7 @@ Item {
   // loading | error | empty | reviewing | waiting | done
   readonly property string phase: {
     if (!root.loaded) return "loading"
-    if (root.deckError) return "error"
+    if (root.deckFailure) return "error"
     if (root.current) return "reviewing"
     if (!root.cards.length) return "empty"
     if (root.stats.waiting > 0) return "waiting"
@@ -120,10 +128,10 @@ Item {
   // Re-evaluated as `now` ticks, so an idle session counts down rather than
   // showing whatever the gap was when the last card was answered.
   readonly property string untilNext:
-      root.stats.nextDue ? Anki.formatInterval(root.stats.nextDue - root.now) : ""
+      root.stats.nextDue ? Anki.formatInterval(root.stats.nextDue - root.now, strings) : ""
 
   readonly property var preview: root.current
-      ? Anki.previewIntervals(root.currentState, root.now)
+      ? Anki.previewIntervals(root.currentState, root.now, strings)
       : ({ again: "", hard: "", good: "", easy: "" })
 
   // Recomputed whenever the deck, the progress, or the clock moves, which is
@@ -134,21 +142,25 @@ Item {
   signal graded(string grade)
   signal cardAdded()
 
-  // Empty unless the last attempt to add a card failed, in which case it says
+  // Unset unless the last attempt to add a card failed, in which case it says
   // why and the composer keeps what was typed.
-  property string addError: ""
+  property var addFailure: null
+  readonly property string addError: strings.problem(root.addFailure)
   property bool adding: false
 
   // Set when the last answer turned a card into a leech, and cleared a few
   // seconds later. A card that silently disappears from the rotation is the
   // one thing about leeches that would read as a bug rather than a decision,
   // so the surface says it happened at the moment it happens.
-  property string leechNotice: ""
+  property var leechMarked: null
+  readonly property string leechNotice: root.leechMarked
+      ? strings.fn(root.leechMarked.suspended ? "leech.suspended" : "leech.marked", root.leechMarked.lapses)
+      : ""
 
   Timer {
     id: leechNoticeTimer
     interval: 6000
-    onTriggered: root.leechNotice = ""
+    onTriggered: root.leechMarked = null
   }
 
   Component.onCompleted: root.reload()
@@ -156,6 +168,8 @@ Item {
   // Coming back is the moment to pick up deck edits made while the panel was
   // closed, and to drop a card that was left face-up in the last session.
   onActiveChanged: {
+    root.heardId = ""
+    if (audio.item) audio.item.stop()
     if (root.active) {
       root.revealed = false
       root.answered = 0
@@ -194,40 +208,64 @@ Item {
 
     root.queue = queue
     root.revealed = false
+    root.autoplay()
   }
 
   function reveal() {
     if (root.phase === "reviewing") root.revealed = true
   }
 
-  // Front audio plays once a new card is on screen; back audio, once the
-  // answer is revealed. Neither is forced on the user beyond that first play:
-  // `p` calls this again for whichever face is currently showing.
-  onCurrentChanged: {
-    frontPlayer.stop()
-    backPlayer.stop()
-    if (root.current && root.current.frontAudioPath) frontPlayer.play()
+  // Each face's clip plays once, when that face is first shown; `p` plays it
+  // again. This remembers which have been heard, by card id: a reload hands
+  // every card over as a new object, so watching `current` change would replay
+  // the clip on each one, and the closed panel reloads every minute.
+  property string heardId: ""
+  property bool heardFront: false
+  property bool heardBack: false
+
+  function autoplay() {
+    // Not for a card behind the statistics or the composer: it is heard when it
+    // is seen.
+    if (!root.active || !root.visible || !audio.item) return
+    if (root.heardId !== root.currentId) {
+      root.heardId = root.currentId
+      root.heardFront = false
+      root.heardBack = false
+      audio.item.stop()
+    }
+    if (!root.current) return
+    if (root.revealed ? root.heardBack : root.heardFront) return
+    if (root.revealed) root.heardBack = true
+    else root.heardFront = true
+    audio.item.play(root.revealed ? "back" : "front")
   }
 
-  onRevealedChanged: {
-    if (root.revealed && root.current && root.current.backAudioPath) backPlayer.play()
-  }
+  onRevealedChanged: if (root.revealed) root.autoplay()
+  onVisibleChanged: root.autoplay()
 
   function replayAudio() {
-    if (root.revealed && root.current && root.current.backAudioPath) backPlayer.play()
-    else if (root.current && root.current.frontAudioPath) frontPlayer.play()
+    if (!audio.item || !root.current) return
+    audio.item.play(root.revealed && root.current.backAudioPath ? "back" : "front")
   }
 
-  MediaPlayer {
-    id: frontPlayer
-    audioOutput: AudioOutput {}
-    source: root.current && root.current.frontAudioPath ? "file://" + root.current.frontAudioPath : ""
+  Loader {
+    id: audio
+    active: Anki.hasAudio(root.deck)
+    source: "CardAudio.qml"
   }
 
-  MediaPlayer {
-    id: backPlayer
-    audioOutput: AudioOutput {}
-    source: root.current && root.current.backAudioPath ? "file://" + root.current.backAudioPath : ""
+  Binding {
+    target: audio.item
+    property: "front"
+    value: Anki.fileUrl(root.current ? root.current.frontAudioPath : "")
+    when: audio.item !== null
+  }
+
+  Binding {
+    target: audio.item
+    property: "back"
+    value: Anki.fileUrl(root.current ? root.current.backAudioPath : "")
+    when: audio.item !== null
   }
 
   // Space and Enter mean "show me the answer", then "I knew it" — the same two
@@ -251,9 +289,7 @@ Item {
     // Only on the answer that makes one. A card already marked stays marked,
     // and re-answering it must not announce the same thing again.
     if (after.leech && !before.leech) {
-      root.leechNotice = after.suspended
-          ? "Leech — suspended after " + after.lapses + " lapses"
-          : "Leech — forgotten " + after.lapses + " times"
+      root.leechMarked = { suspended: after.suspended, lapses: after.lapses }
       leechNoticeTimer.restart()
     }
 
@@ -330,8 +366,14 @@ Item {
     // Undoing the lapse that made a leech takes the mark back with it, since
     // the whole prior state is restored — so a notice still on screen would be
     // describing something that no longer happened.
-    root.leechNotice = ""
+    root.leechMarked = null
     leechNoticeTimer.stop()
+
+    // Both faces were heard a moment ago, so it comes back quietly.
+    root.heardId = last.id
+    root.heardFront = true
+    root.heardBack = true
+    if (audio.item) audio.item.stop()
 
     root.pinned = last.id
     root.rebuild()
@@ -344,10 +386,10 @@ Item {
   // the surface can say what is wrong instead of showing an empty deck.
   function checkPaths() {
     if (!root.deckRel) {
-      root.deckError = "Deck must be inside your home directory"
+      root.deckFailure = Anki.failure("outsideHome")
       return false
     }
-    root.deckError = ""
+    root.deckFailure = null
     return true
   }
 
@@ -375,6 +417,7 @@ Item {
   property bool progressRead: false
   property bool mediaRead: false
   property var mediaFilenames: []
+  property var unvettedCards: []
 
   // The queue needs all three: both files, and — only when the deck actually
   // references any — the media validation pass. They finish in whichever
@@ -393,34 +436,31 @@ Item {
       onStreamFinished: {
         // An absent deck is the first-run state, not an error; a deck that
         // exists but does not parse is one the user needs told about.
-        if (!text.trim()) {
-          root.deck = []
-          if (!root.deckError) root.deckError = ""
-        } else {
-          var parsed = Anki.parseDeck(text)
-          root.deck = parsed.cards
-          root.deckError = parsed.error
-        }
+        var parsed = text.trim() ? Anki.parseDeck(text) : { cards: [], failure: null }
+        root.deckFailure = parsed.failure
         root.deckRead = true
 
         // Only spun up when the deck actually points at media, and only when
-        // there is somewhere safe to look for it — the same file this deck
-        // came from could sit outside home in a broken config, and refusing
-        // that path is checkPaths' job, not this one's.
-        var names = Anki.collectMediaFilenames(root.deck)
-        if (!names.length || !root.mediaRel) {
+        // there is somewhere safe to look for it.
+        var names = root.mediaRel ? Anki.collectMediaFilenames(parsed.cards) : []
+        if (!names.length) {
+          root.deck = parsed.cards
           root.mediaRead = true
-        } else {
-          root.mediaFilenames = names
-          // Reopened for every run, the same reason writer/merger do: a
-          // Process keeps stdinEnabled across runs, and onStarted below turns
-          // it off to signal EOF — without resetting it here, every reload
-          // after the first starts this script with stdin already closed, so
-          // it reads no filenames and every media path silently goes blank.
+          root.readFinished()
+          return
+        }
+
+        // The cards wait for their paths rather than going in twice, which
+        // would blank the picture on screen, and cut its sound, on each reload.
+        root.unvettedCards = parsed.cards
+        root.mediaFilenames = names
+        // Reopened for every run, the same reason writer/merger do: a Process
+        // keeps stdinEnabled across runs, and onStarted below turns it off to
+        // signal EOF.
+        if (!mediaValidator.running) {
           mediaValidator.stdinEnabled = true
           mediaValidator.running = true
         }
-        root.readFinished()
       }
     }
   }
@@ -430,26 +470,27 @@ Item {
   // answers come back matched to them by position. See MEDIA_VALIDATE_SH.
   Process {
     id: mediaValidator
+    // What this run was asked, which a deck read meanwhile must not change.
+    property var asked: []
     command: ["sh", "-c", Anki.MEDIA_VALIDATE_SH, "omanki-media", root.home, root.mediaRel]
     stdinEnabled: true
     onStarted: {
-      var names = root.mediaFilenames
-      write(names.length ? names.join("\n") + "\n" : "")
+      asked = root.mediaFilenames
+      write(asked.join("\n") + "\n")
       stdinEnabled = false
     }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        var lines = text.length ? text.split("\n") : []
-        if (lines.length && lines[lines.length - 1] === "") lines.pop()
-
+        var lines = text.split("\n")
+        var names = mediaValidator.asked
         var map = {}
-        var names = root.mediaFilenames
         for (var i = 0; i < names.length && i < lines.length; i++) {
           if (lines[i]) map[names[i]] = lines[i]
         }
 
-        root.deck = Anki.attachMediaPaths(root.deck, map)
+        root.deck = Anki.attachMediaPaths(root.unvettedCards, map)
+        root.unvettedCards = []
         root.mediaRead = true
         root.readFinished()
       }
@@ -563,16 +604,17 @@ Item {
   //
   // The reason only, never the card: these strings are fixed messages from
   // appendCard, and a front typed into a flashcard has no business in the
-  // journal.
-  function refuseAdd(reason) {
-    root.addError = reason
+  // journal. The log keeps the English; the composer shows the failure in the
+  // language the desktop is in.
+  function refuseAdd(reason, failure) {
+    root.addFailure = failure
     root.adding = false
     console.log("omanki: add refused: " + reason)
   }
 
   function addCard(front, back, tags) {
     if (root.adding) return
-    root.addError = ""
+    root.addFailure = null
     root.adding = true
     root.pendingCard = { front: front, back: back, tags: tags }
     deckEditReader.running = true
@@ -590,7 +632,7 @@ Item {
 
         var result = Anki.appendCard(text, card.front, card.back, card.tags)
         if (result.error) {
-          root.refuseAdd(result.error)
+          root.refuseAdd(result.error, result.failure)
           return
         }
 
@@ -614,7 +656,7 @@ Item {
     onExited: function(code) {
       root.adding = false
       if (code !== 0) {
-        root.refuseAdd("Could not write the deck (" + code + ")")
+        root.refuseAdd("Could not write the deck (" + code + ")", Anki.failure("write", [code]))
         return
       }
       // Re-read so the new card joins the session it was written for.
@@ -632,9 +674,10 @@ Item {
   // the bar's count honest. Cards come due on a clock nobody is watching, and
   // the other surface writes progress this one has never seen — without this
   // the count would freeze at whatever it was when the surface last closed.
+  // Only a host with something to show while closed asks for it.
   Timer {
     interval: root.active ? 1000 : 60000
-    running: root.loaded
+    running: root.loaded && (root.active || root.liveWhenClosed)
     repeat: true
     onTriggered: {
       if (!root.active) {
@@ -651,6 +694,25 @@ Item {
   }
 
   // ---------------------------------------------------------------- render
+  // As wide as the face allows but never larger than it is, and only as tall as
+  // it then draws, so nothing is stretched and no gap is left around it. With a
+  // clip on the card it leaves the corners to the speaker icons.
+  component CardImage: Image {
+    property string path: ""
+    readonly property bool besideIcons:
+        !!(root.current && (root.current.frontAudioPath || root.current.backAudioPath))
+    readonly property real room: parent.width - (besideIcons ? Style.space(56) : 0)
+
+    anchors.horizontalCenter: parent.horizontalCenter
+    width: Math.min(implicitWidth, room)
+    height: implicitWidth > 0 ? Math.min(Style.space(240), width * implicitHeight / implicitWidth) : 0
+    fillMode: Image.PreserveAspectFit
+    asynchronous: true
+    cache: false
+    visible: path !== ""
+    source: Anki.fileUrl(path)
+  }
+
   implicitHeight: content.implicitHeight
 
   Column {
@@ -674,15 +736,7 @@ Item {
         width: parent.width - Style.spacing.lg * 2
         spacing: Style.spacing.md
 
-        Image {
-          width: parent.width
-          height: Math.min(implicitHeight, Style.space(240))
-          fillMode: Image.PreserveAspectFit
-          asynchronous: true
-          cache: false
-          visible: !!(root.current && root.current.frontImagePath)
-          source: root.current && root.current.frontImagePath ? "file://" + root.current.frontImagePath : ""
-        }
+        CardImage { path: root.current ? root.current.frontImagePath || "" : "" }
 
         Text {
           textFormat: Text.PlainText
@@ -704,15 +758,7 @@ Item {
           color: Util.alpha(root.foreground, 0.15)
         }
 
-        Image {
-          width: parent.width
-          height: Math.min(implicitHeight, Style.space(240))
-          fillMode: Image.PreserveAspectFit
-          asynchronous: true
-          cache: false
-          visible: root.revealed && !!(root.current && root.current.backImagePath)
-          source: root.revealed && root.current && root.current.backImagePath ? "file://" + root.current.backImagePath : ""
-        }
+        CardImage { path: root.revealed && root.current ? root.current.backImagePath || "" : "" }
 
         Text {
           textFormat: Text.PlainText
@@ -731,7 +777,7 @@ Item {
           width: parent.width
           visible: !root.revealed
           horizontalAlignment: Text.AlignHCenter
-          text: "space to reveal"
+          text: strings.f("session.reveal")
           color: root.foreground
           opacity: 0.35
           font.family: root.fontFamily
@@ -799,8 +845,8 @@ Item {
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
       text: {
-        if (root.phase === "loading") return "Loading deck…"
-        if (root.phase === "error") return root.deckError + "\n" + root.deckPath
+        if (root.phase === "loading") return strings.f("session.loading")
+        if (root.phase === "error") return strings.problem(root.deckFailure) + "\n" + root.deckPath
 
         // An empty session means one of two different things, and sending
         // someone to edit a deck that is actually full would be a wild goose
@@ -811,20 +857,19 @@ Item {
         // saves going back to the README to learn it exists.
         if (root.phase === "empty") {
           return root.deck.length
-              ? "No cards match #" + Anki.normalizeTags(root.tags).join(" #") + ".\n"
-                + root.deck.length + " card" + (root.deck.length === 1 ? "" : "s") + " in the deck."
-              : "No cards yet.\nAdd some to " + root.deckPath
-                + "\nor copy cards.example.json from the plugin folder."
+              ? strings.fn("empty.filtered", root.deck.length, ["#" + Anki.normalizeTags(root.tags).join(" #")])
+              : strings.f("empty.noDeck", [root.deckPath])
         }
 
-        if (root.phase === "waiting") return "Nothing due right now.\n"
-            + root.stats.waiting + " card" + (root.stats.waiting === 1 ? "" : "s")
-            + " still learning — next in " + root.untilNext + "."
+        if (root.phase === "waiting")
+          return strings.fn("session.waiting", root.stats.waiting, [root.untilNext])
 
         var done = root.answered > 0
-            ? "Done for now — " + root.answered + " reviewed."
-            : "Nothing due."
-        return root.stats.nextDue ? done + "\nNext card in " + root.untilNext + "." : done
+            ? strings.fn("session.done", root.answered)
+            : strings.f("session.nothingDue")
+        return root.stats.nextDue
+            ? done + "\n" + strings.f("session.nextCard", [root.untilNext])
+            : done
       }
     }
   }
