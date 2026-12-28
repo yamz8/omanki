@@ -415,30 +415,41 @@ function grade(state, g, now, roll, opts) {
 
 // What each button would cost, for the labels under them. Anki shows these and
 // they are most of what makes a grade choice meaningful rather than a guess.
-function previewIntervals(state, now) {
+// `tr` is Strings.qml, or anything with the same f() and fn().
+function previewIntervals(state, now, tr) {
   var out = {}
   for (var i = 0; i < GRADES.length; i++) {
     var g = GRADES[i]
-    out[g] = formatInterval(grade(state, g, now).due - now)
+    out[g] = formatInterval(grade(state, g, now).due - now, tr)
   }
   return out
 }
 
-function formatInterval(seconds) {
+function formatInterval(seconds, tr) {
   var s = Math.max(0, Math.round(seconds))
-  if (s < MINUTE) return "<1m"
-  if (s < HOUR) return Math.round(s / MINUTE) + "m"
-  if (s < DAY) return Math.round(s / HOUR) + "h"
+  if (s < MINUTE) return tr.f("interval.underMinute", [tr.n(1)])
+  if (s < HOUR) return tr.fn("interval.minutes", Math.round(s / MINUTE))
+  if (s < DAY) return tr.fn("interval.hours", Math.round(s / HOUR))
 
   var days = s / DAY
-  if (days < 30) return Math.round(days) + "d"
-  if (days < 365) return trimZero(days / 30) + "mo"
-  return trimZero(days / 365) + "y"
+  if (days < 30) return tr.fn("interval.days", Math.round(days))
+  if (days < 365) return tr.fn("interval.months", oneDecimal(days / 30))
+  return tr.fn("interval.years", oneDecimal(days / 365))
 }
 
-function trimZero(value) {
-  var text = value.toFixed(1)
-  return text.slice(-2) === ".0" ? text.slice(0, -2) : text
+// To one decimal, and to none when it would be ".0": a number prints that way
+// by itself, and stays a number so the language can choose its separator.
+function oneDecimal(value) {
+  return Number(value.toFixed(1))
+}
+
+// Fills %1, %2, ... in one pass, so a value that itself contains "%2" is shown
+// as it is rather than being filled in turn.
+function fill(template, values) {
+  return String(template).replace(/%([1-9])/g, function(hole, i) {
+    var value = (values || [])[i - 1]
+    return value === undefined ? hole : String(value)
+  })
 }
 
 // The local day this instant belongs to, with the 4am rollover applied.
@@ -495,7 +506,15 @@ function hitReadLimit(raw) {
   return utf8Length(text(raw)) >= READ_LIMIT - 3
 }
 
-var TOO_LARGE = "Deck is too large — over " + Math.round(READ_LIMIT / 1024) + " KiB"
+// A refusal carries two things. `error` is English and goes to the log, which
+// stays in one language so it can be searched and tested. `failure` names the
+// catalog entry the surface shows instead, as "error." + code.
+var READ_LIMIT_KIB = Math.round(READ_LIMIT / 1024)
+var TOO_LARGE = "Deck is too large — over " + READ_LIMIT_KIB + " KiB"
+
+function failure(code, values) {
+  return { code: code, values: values || [] }
+}
 
 // Accepts either a bare array or `{ "cards": [...] }`, because both are things
 // a person plausibly types into a deck file. Entries missing a front or a back
@@ -509,12 +528,12 @@ function parseDeck(raw) {
     // A deck past the cap fails to parse because its tail was cut off, which
     // has nothing to do with how it was written. Saying "not valid JSON" sends
     // the user looking for a syntax error that is not there.
-    if (hitReadLimit(raw)) return { cards: [], error: TOO_LARGE }
-    return { cards: [], error: "Deck is not valid JSON" }
+    if (hitReadLimit(raw)) return { cards: [], error: TOO_LARGE, failure: failure("tooLarge", [READ_LIMIT_KIB]) }
+    return { cards: [], error: "Deck is not valid JSON", failure: failure("invalidJson") }
   }
 
   var list = Array.isArray(data) ? data : (data && Array.isArray(data.cards) ? data.cards : null)
-  if (!list) return { cards: [], error: "Deck has no cards array" }
+  if (!list) return { cards: [], error: "Deck has no cards array", failure: failure("noCards") }
 
   var cards = []
   var seen = {}
@@ -538,7 +557,7 @@ function parseDeck(raw) {
     })
   }
 
-  return { cards: cards, error: "" }
+  return { cards: cards, error: "", failure: null }
 }
 
 // A tag is written twice — once in the deck, once in shell.json — and those
@@ -577,20 +596,26 @@ function filterByTags(cards, wanted) {
   return kept
 }
 
+// Between facts or key hints that each stand alone. Never between the halves of
+// a sentence, which another language would want in another order.
+var SEPARATOR = "  ·  "
+
 // The one-line state summary above the card. Both surfaces render it, so it is
 // written once here rather than twice in QML.
-function sectionLabel(phase, state, tags) {
-  var head
-  if (phase !== "reviewing") head = "SESSION"
-  else if (state.phase === "new") head = "NEW"
-  else if (state.phase === "learning") head = "LEARNING"
+function sectionLabel(phase, state, tags, tr) {
+  var parts
+  if (phase !== "reviewing") parts = [tr.f("section.session")]
+  else if (state.phase === "new") parts = [tr.f("section.new")]
+  else if (state.phase === "learning") parts = [tr.f("section.learning")]
   else if (state.phase === "relearning")
-    head = "RELEARNING  ·  " + state.lapses + " lapse" + (state.lapses === 1 ? "" : "s")
+    parts = [tr.f("section.relearning"), tr.fn("stats.lapses", state.lapses)]
   else
-    head = "REVIEW  ·  " + formatInterval(state.interval) + "  ·  ease " + (state.ease / 1000).toFixed(2)
+    parts = [tr.f("section.review"), formatInterval(state.interval, tr),
+             tr.f("stats.ease", [tr.n(state.ease / 1000, 2)])]
 
   var want = normalizeTags(tags)
-  return want.length ? head + "  ·  #" + want.join(" #") : head
+  if (want.length) parts.push("#" + want.join(" #"))
+  return parts.join(SEPARATOR)
 }
 
 // WRITE_SH takes a directory and a bare filename, so a configured deck path
@@ -618,15 +643,18 @@ function baseOf(path) {
 function appendCard(raw, front, back, tags) {
   var f = text(front)
   var b = text(back)
-  if (!f) return { error: "A card needs a front", raw: raw }
-  if (!b) return { error: "A card needs a back", raw: raw }
+  if (!f) return { error: "A card needs a front", failure: failure("noFront"), raw: raw }
+  if (!b) return { error: "A card needs a back", failure: failure("noBack"), raw: raw }
 
   // Checked before parsing rather than as a parse failure, because this is the
   // path that writes. Truncated JSON all but always fails to parse and would
   // be refused below anyway — but "all but always" is the wrong standard for
   // the one operation that could replace a deck with a shortened copy of
   // itself, so the size is what decides it.
-  if (hitReadLimit(raw)) return { error: TOO_LARGE + " — leaving it alone", raw: raw }
+  if (hitReadLimit(raw)) {
+    return { error: TOO_LARGE + " — leaving it alone",
+             failure: failure("tooLargeKept", [READ_LIMIT_KIB]), raw: raw }
+  }
 
   var data
   if (!text(raw)) {
@@ -635,12 +663,12 @@ function appendCard(raw, front, back, tags) {
     try {
       data = JSON.parse(raw)
     } catch (e) {
-      return { error: "Deck is not valid JSON — leaving it alone", raw: raw }
+      return { error: "Deck is not valid JSON — leaving it alone", failure: failure("invalidJsonKept"), raw: raw }
     }
   }
 
   var list = Array.isArray(data) ? data : (data && Array.isArray(data.cards) ? data.cards : null)
-  if (!list) return { error: "Deck has no cards array — leaving it alone", raw: raw }
+  if (!list) return { error: "Deck has no cards array — leaving it alone", failure: failure("noCardsKept"), raw: raw }
 
   // A card is identified by its front, so two cards sharing one would share a
   // single schedule and the second would never be seen.
@@ -649,7 +677,7 @@ function appendCard(raw, front, back, tags) {
     var e = list[i]
     if (!e || typeof e !== "object") continue
     var existing = text(e.id) || hashId(text(e.front))
-    if (existing === id) return { error: "That front is already in the deck", raw: raw }
+    if (existing === id) return { error: "That front is already in the deck", failure: failure("duplicate"), raw: raw }
   }
 
   var card = { front: f, back: b }
@@ -983,18 +1011,22 @@ function unsuspendAll(progress, now) {
   return { progress: out, restored: restored }
 }
 
+// A whole number from 0 to 100. Strings.qml writes the sign, whose place varies.
 function percent(fraction) {
-  return Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100) + "%"
+  return Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100)
 }
 
 // The "is this working" line. Before anything has been answered there is no
 // ease and no retention to report, and "ease 0.00 · 0% never relearned" reads
 // as a deck that is failing rather than one that has not started.
-function healthLine(stats, lapsedNoun) {
-  if (!stats || !(stats.seen > 0)) return "no reviews yet"
-  return "ease " + stats.ease.toFixed(2)
-    + "  ·  " + percent(stats.retention) + " never relearned"
-    + "  ·  " + stats.lapsed + " " + lapsedNoun
+//
+// `lapsedKey` is the catalog entry for the lapse count, which each surface
+// words to its own width.
+function healthLine(stats, lapsedKey, tr) {
+  if (!stats || !(stats.seen > 0)) return tr.f("stats.noReviews")
+  return [tr.f("stats.ease", [tr.n(stats.ease, 2)]),
+          tr.f("stats.neverRelearned", [tr.percent(stats.retention)]),
+          tr.fn(lapsedKey, stats.lapsed)].join(SEPARATOR)
 }
 
 // ------------------------------------------------------------------ file I/O

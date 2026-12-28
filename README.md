@@ -488,6 +488,19 @@ Three things it does not touch, so remove them by hand if you want them gone:
 - your scheduling progress, at `~/.local/state/omarchy/omanki.json`
 - any keybind you added to `~/.config/hypr/bindings.lua`
 
+## Translations
+
+omanki follows the language picked under Setup > Region > Language, live. Its
+words are in `i18n/en.json`; a translation is another file beside it named for
+the Omarchy language code (`da.json`, `pt-BR.json`). Anything a translation
+leaves out falls back to English, so a partial one is worth having. Only
+English ships so far.
+
+Keep the `%1` holes, and give a counted string the plural forms the language
+uses. Then run `node tests/i18n.test.mjs`, which checks both.
+
+Cards are shown as you wrote them, and log messages stay in English.
+
 ## Tests
 
 The scheduler is deliberately free of QML types, so it runs under plain node:
@@ -545,6 +558,7 @@ write, so a fixed sleep tests the machine's mood rather than the plugin.
 | File | What it is |
 |------|------------|
 | `Anki.js` | Scheduling, deck parsing, settings, file I/O snippets. No QML types. |
+| `Strings.qml` | The words, read from `i18n/` in the language Omarchy is set to. |
 | `Reviewer.qml` | The session: deck, progress, queue, persistence, card face. |
 | `GradeButtons.qml` | The four priced grade buttons, shared by both surfaces. |
 | `CardComposer.qml` | The add-a-card form behind `a`, in the overlay only. |
@@ -559,9 +573,10 @@ host owns sizing — so the rules and the review loop exist once rather than onc
 per surface.
 
 While a surface is on screen its session ticks every second, so a card due in
-a minute arrives on its own. While it is closed it ticks once a minute and
-re-reads both files, which is what keeps the bar's count honest when cards
-come due unattended or the other surface has been answering them.
+a minute arrives on its own. While the panel is closed it ticks once a minute
+and re-reads both files, which is what keeps the bar's count honest when cards
+come due unattended or the overlay has been answering them. The overlay shows
+nothing while closed, so it does nothing, and re-reads both when it opens.
 
 ## License
 

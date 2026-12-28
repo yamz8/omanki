@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Write a card into the deck without leaving the review surface. Three fields
@@ -8,10 +9,12 @@ import qs.Ui
 Column {
   id: root
 
+  Strings { id: strings }
+
   property var reviewer: null
-  property color foreground: Color.foreground
-  property color accent: Color.accent
-  property color urgent: Color.urgent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
 
   signal dismissed()
@@ -32,7 +35,7 @@ Column {
     frontField.text = ""
     backField.text = ""
     tagsField.text = ""
-    if (root.reviewer) root.reviewer.addError = ""
+    if (root.reviewer) root.reviewer.addFailure = null
   }
 
   function focusFirst() {
@@ -65,7 +68,7 @@ Column {
   TextField {
     id: frontField
     width: parent.width
-    placeholderText: "Front — the question"
+    placeholderText: strings.f("add.front")
     foreground: root.foreground
     accent: root.accent
     font.family: root.fontFamily
@@ -76,7 +79,7 @@ Column {
   TextField {
     id: backField
     width: parent.width
-    placeholderText: "Back — the answer"
+    placeholderText: strings.f("add.back")
     foreground: root.foreground
     accent: root.accent
     font.family: root.fontFamily
@@ -87,7 +90,7 @@ Column {
   TextField {
     id: tagsField
     width: parent.width
-    placeholderText: "Tags, comma separated (optional)"
+    placeholderText: strings.f("add.tags")
     foreground: root.foreground
     accent: root.accent
     font.family: root.fontFamily
@@ -111,7 +114,7 @@ Column {
     spacing: Style.spacing.sm
 
     Button {
-      text: root.reviewer && root.reviewer.adding ? "Saving…" : "Add card"
+      text: root.reviewer && root.reviewer.adding ? strings.f("add.saving") : strings.f("add.save")
       enabled: !(root.reviewer && root.reviewer.adding)
       bordered: true
       foreground: root.accent
@@ -122,7 +125,7 @@ Column {
     }
 
     Button {
-      text: "Done"
+      text: strings.f("add.done")
       bordered: true
       foreground: root.foreground
       accent: root.accent
@@ -136,7 +139,8 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: "enter moves on  ·  enter on tags saves  ·  esc back to review"
+    wrapMode: Text.Wrap
+    text: strings.f("add.hint")
     color: root.foreground
     opacity: 0.4
     font.family: root.fontFamily

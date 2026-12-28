@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 
 // The strip that names the panel's statistics tabs and says which one is
 // showing.
@@ -17,8 +18,8 @@ Row {
 
   property var tabs: []
   property int current: 0
-  property color foreground: Color.foreground
-  property color accent: Color.accent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
 
   signal selected(int index)
