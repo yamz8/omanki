@@ -7,7 +7,8 @@ Standard library only. Handles the three collection layouts found in packages:
   collection.anki21b  zstd-compressed, notetypes in their own tables
 
 What converts: notes whose notetype is not cloze and has at least two fields;
-field 1 becomes the front, field 2 the back. Everything else is skipped and
+field 1 becomes the front, field 2 the back, unless --front and --back name
+others (--list shows what a package has). Everything else is skipped and
 counted, never guessed at. Anki's scheduling is discarded on purpose - omanki
 keeps its own.
 """
@@ -48,6 +49,7 @@ class Stats:
         self.duplicate = 0
         self.media = 0
         self.extra_fields = 0
+        self.missing_fields = 0
 
 
 def clean(value, stats):
@@ -101,7 +103,12 @@ def open_collection(pkg, workdir):
     path = os.path.join(workdir, "collection.db")
     with open(path, "wb") as f:
         f.write(data)
-    return sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    # Anki registers its own collation and the modern schema's tables are built
+    # on it, so without one SQLite refuses to query them at all. Nothing here
+    # depends on the exact order it gives.
+    db.create_collation("unicase", lambda a, b: (a.casefold() > b.casefold()) - (a.casefold() < b.casefold()))
+    return db
 
 
 def notetypes(db):
@@ -110,8 +117,6 @@ def notetypes(db):
     tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
     if "notetypes" in tables:
         for ntid, name, config in db.execute("select id, name, config from notetypes"):
-            # config is a protobuf blob; kind 1 in field 1 marks cloze, but
-            # the name check below is the fallback that survives format drift.
             out[ntid] = {"name": name, "cloze": False, "fields": [], "templates": 0}
         for ntid, name in db.execute("select ntid, name from fields order by ntid, ord"):
             if ntid in out:
@@ -120,7 +125,9 @@ def notetypes(db):
             if ntid in out:
                 out[ntid]["templates"] += 1
         for ntid, cfg in db.execute("select id, config from notetypes"):
-            # Cloze notetypes store kind=1 as the first varint pair (0x08 0x01).
+            # config is a protobuf blob. Cloze notetypes store kind=1 as its
+            # first varint pair (0x08 0x01); an ordinary one leaves it out. The
+            # name proves nothing: shared decks call ordinary types "Cloze ...".
             if isinstance(cfg, (bytes, bytearray)) and cfg[:2] == b"\x08\x01":
                 out[ntid]["cloze"] = True
     else:
@@ -132,13 +139,32 @@ def notetypes(db):
                 "fields": [f["name"] for f in sorted(m["flds"], key=lambda f: f["ord"])],
                 "templates": len(m.get("tmpls", [])),
             }
-    for nt in out.values():
-        if re.search(r"cloze", nt["name"], re.I):
-            nt["cloze"] = True
     return out
 
 
-def convert(db, reverse, stats):
+def field_indexes(nt, wanted):
+    """Where the named fields sit in this notetype, or None if one is absent."""
+    names = [f.casefold() for f in nt["fields"]]
+    try:
+        return [names.index(w.strip().casefold()) for w in wanted]
+    except ValueError:
+        return None
+
+
+def describe(db):
+    """What --list prints: each notetype in use, its fields, and a sample note."""
+    for ntid, nt in notetypes(db).items():
+        count, = db.execute("select count(*) from notes where mid=?", (ntid,)).fetchone()
+        if not count:
+            continue
+        print("%s: %d notes%s" % (nt["name"], count, " (cloze, will be skipped)" if nt["cloze"] else ""))
+        sample = db.execute("select flds from notes where mid=? order by id limit 1", (ntid,)).fetchone()[0].split(SEP)
+        for name, value in zip(nt["fields"], sample):
+            value = clean(value, Stats()).replace("\n", " ")
+            print("  %-24s %s" % (name, value[:60] or "-"))
+
+
+def convert(db, reverse, stats, front_names=None, back_names=None):
     types = notetypes(db)
     cards, seen = [], set()
 
@@ -164,10 +190,16 @@ def convert(db, reverse, stats):
         if len(fields) < 2:
             stats.too_few_fields += 1
             continue
-        if len(fields) > 2:
+        fronts = field_indexes(nt, front_names) if front_names else [0]
+        backs = field_indexes(nt, back_names) if back_names else [1]
+        if fronts is None or backs is None or max(fronts + backs) >= len(fields):
+            stats.missing_fields += 1
+            continue
+        if len(fields) > len(set(fronts + backs)):
             stats.extra_fields += 1
 
-        front, back = clean(fields[0], stats), clean(fields[1], stats)
+        front, back = ("\n".join(filter(None, (clean(fields[i], stats) for i in side)))
+                       for side in (fronts, backs))
         tag_list = [t for t in tags.split() if t.lower() != "leech"]
         add(front, back, tag_list)
         # "Basic (and reversed card)" has two templates over the same two fields.
@@ -199,22 +231,38 @@ def write_parts(cards, base):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("apkg")
-    ap.add_argument("-o", "--output", required=True,
+    ap.add_argument("--list", action="store_true",
+                    help="show the package's notetypes and fields, and write nothing")
+    ap.add_argument("--front", metavar="FIELD[,FIELD]", help="field(s) for the front (default: the first)")
+    ap.add_argument("--back", metavar="FIELD[,FIELD]", help="field(s) for the back (default: the second)")
+    ap.add_argument("-o", "--output",
                     help="deck to write, e.g. ~/.local/share/omanki/cards.json")
     ap.add_argument("--reverse", action="store_true",
                     help="also emit the reverse card of 'Basic (and reversed card)' notes")
     ap.add_argument("--force", action="store_true", help="overwrite existing output")
     args = ap.parse_args()
+    if not args.list and not args.output:
+        ap.error("-o/--output is required, unless --list is given")
+    names = lambda v: v.split(",") if v else None
 
     stats = Stats()
+    if not os.path.isfile(args.apkg):
+        sys.exit("%s: no such file." % args.apkg)
+    if not zipfile.is_zipfile(args.apkg):
+        sys.exit("%s is not an Anki package (not a zip file)." % args.apkg)
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(args.apkg) as pkg:
         db = open_collection(pkg, tmp)
-        cards = convert(db, args.reverse, stats)
+        if args.list:
+            describe(db)
+            db.close()
+            return
+        cards = convert(db, args.reverse, stats, names(args.front), names(args.back))
         db.close()
 
     if not cards:
-        sys.exit("No convertible cards found (%d notes; %d cloze/unknown, %d with under two fields)."
-                 % (stats.notes, stats.cloze, stats.too_few_fields))
+        sys.exit("No convertible cards found (%d notes; %d cloze/unknown, %d with under two fields, "
+                 "%d without the fields asked for). --list shows what the package holds."
+                 % (stats.notes, stats.cloze, stats.too_few_fields, stats.missing_fields))
 
     out = os.path.expanduser(args.output)
     parts, paths = write_parts(cards, out)
@@ -233,9 +281,10 @@ def main():
     for n, what in [
         (stats.cloze, "skipped: cloze or unknown notetype"),
         (stats.too_few_fields, "skipped: fewer than two fields"),
+        (stats.missing_fields, "skipped: notetype lacks a field asked for"),
         (stats.empty, "skipped: empty front or back after stripping"),
         (stats.duplicate, "skipped: duplicate front"),
-        (stats.extra_fields, "with extra fields beyond front/back (dropped)"),
+        (stats.extra_fields, "with other fields that were not used (--list shows them)"),
         (stats.media, "images or sounds removed"),
     ]:
         if n:

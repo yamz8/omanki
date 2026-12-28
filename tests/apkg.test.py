@@ -30,6 +30,7 @@ def sqlite_bytes(build):
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "c.db")
         db = sqlite3.connect(p)
+        db.create_collation("unicase", lambda a, b: (a > b) - (a < b))
         build(db)
         db.commit()
         db.close()
@@ -49,15 +50,20 @@ def legacy(notes, models):
 def modern(notes, types):
     """types: {id: (name, [fields], template_count, is_cloze)}"""
     def build(db):
-        db.execute("create table notetypes (id integer, name text, config blob)")
-        db.execute("create table fields (ntid integer, ord integer, name text)")
-        db.execute("create table templates (ntid integer, ord integer)")
+        # As Anki declares them. The collation is one it registers itself, and
+        # SQLite will not query these tables for a reader that has not.
+        db.execute("create table notetypes (id integer not null primary key, name text not null collate unicase, config blob)")
+        db.execute("create unique index idx_notetypes_name on notetypes (name)")
+        for table in ("fields", "templates"):
+            db.execute("create table %s (ntid integer not null, ord integer not null, "
+                       "name text not null collate unicase, primary key (ntid, ord)) without rowid" % table)
+            db.execute("create unique index idx_%s_name_ntid on %s (name, ntid)" % (table, table))
         for ntid, (name, flds, tmpls, cloze) in types.items():
             db.execute("insert into notetypes values (?,?,?)", (ntid, name, b"\x08\x01" if cloze else b"\x10\x02"))
             for o, f in enumerate(flds):
                 db.execute("insert into fields values (?,?,?)", (ntid, o, f))
             for o in range(tmpls):
-                db.execute("insert into templates values (?,?)", (ntid, o))
+                db.execute("insert into templates values (?,?,?)", (ntid, o, "Card %d" % o))
         db.execute("create table notes (id integer, mid integer, flds text, tags text)")
         for i, (mid, flds, tags) in enumerate(notes):
             db.execute("insert into notes values (?,?,?,?)", (i, mid, SEP.join(flds), tags))
@@ -149,6 +155,23 @@ with tempfile.TemporaryDirectory() as d:
     out = os.path.join(d, "u.json")
     t("uncompressed modern tables also work", run(pkg, out).returncode == 0 and load(out)[0]["back"] == "a")
 
+print("choosing fields")
+with tempfile.TemporaryDirectory() as d:
+    types = {10: ("Cloze-looking vocab", ["Type", "Word", "Reading", "Meaning"], 1, False)}
+    notes = [(10, ["noun", "\u4eba", "hito", "person"], ""), (10, ["noun", "\u72ac", "inu", "dog"], "")]
+    pkg = package(d, {"collection.anki21": modern(notes, types)})
+    out = os.path.join(d, "deck.json")
+    r = run(pkg, out, "--front", "word", "--back", "Reading, Meaning")
+    cards = load(out) if r.returncode == 0 else []
+    t("fields are chosen by name, in any case", [c["front"] for c in cards] == ["\u4eba", "\u72ac"])
+    t("several fields share a side, a line each", bool(cards) and cards[0]["back"] == "hito\nperson")
+    t("a notetype merely named cloze is not skipped", "cloze" not in r.stdout)
+    r = run(pkg, os.path.join(d, "no.json"), "--front", "Nope")
+    t("an unknown field is refused and points at --list", r.returncode != 0 and "--list" in r.stderr)
+    r = subprocess.run([sys.executable, CONVERT, pkg, "--list"], capture_output=True, text=True)
+    t("--list names the fields and writes nothing",
+      r.returncode == 0 and "Meaning" in r.stdout and "person" in r.stdout and os.listdir(d).count("no.json") == 0)
+
 print("limits and errors")
 with tempfile.TemporaryDirectory() as d:
     notes = [(1, ["question %d " % i + "x" * 200, "answer " + "y" * 200], "") for i in range(2000)]
@@ -164,7 +187,9 @@ with tempfile.TemporaryDirectory() as d:
 
     bad = os.path.join(d, "bad.apkg")
     open(bad, "wb").write(b"not a zip")
-    t("a file that is not a zip is refused", run(bad, os.path.join(d, "o.json")).returncode != 0)
+    r = run(bad, os.path.join(d, "o.json"))
+    t("a file that is not a zip is refused in words",
+      r.returncode != 0 and "not an Anki package" in r.stderr and "Traceback" not in r.stderr)
     empty = package(d, {"readme.txt": "hi"})
     r = run(empty, os.path.join(d, "o2.json"))
     t("a zip without a collection is refused", r.returncode != 0 and "Not an Anki package" in r.stderr)
