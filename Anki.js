@@ -1016,6 +1016,19 @@ function percent(fraction) {
   return Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100)
 }
 
+// The "is this working" line. Before anything has been answered there is no
+// ease and no retention to report, and "ease 0.00 · 0% never relearned" reads
+// as a deck that is failing rather than one that has not started.
+//
+// `lapsedKey` is the catalog entry for the lapse count, which each surface
+// words to its own width.
+function healthLine(stats, lapsedKey, tr) {
+  if (!stats || !(stats.seen > 0)) return tr.f("stats.noReviews")
+  return [tr.f("stats.ease", [tr.n(stats.ease, 2)]),
+          tr.f("stats.neverRelearned", [tr.percent(stats.retention)]),
+          tr.fn(lapsedKey, stats.lapsed)].join(SEPARATOR)
+}
+
 // ------------------------------------------------------------------ file I/O
 //
 // Both files live under the user's home, in predictable places, and the shell

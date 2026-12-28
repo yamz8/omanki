@@ -24,7 +24,7 @@ const EXPORTS = [
   "dayKey", "hashId", "parseDeck", "emptyProgress", "parseProgress",
   "stateFor", "buildQueue", "counts", "serializeProgress", "findEntry",
   "mergeProgress", "introducedToday", "reviewsToday", "remainingToday",
-  "deckStats", "percent", "appendCard", "dirOf", "baseOf", "MATURE_INTERVAL",
+  "deckStats", "percent", "healthLine", "appendCard", "dirOf", "baseOf", "MATURE_INTERVAL",
   "resolveDeck", "sanePerDay", "normalizeTags", "filterByTags", "sectionLabel", "promote", "UNDO_DEPTH",
   "READ_SH", "WRITE_SH", "relativeToHome", "READ_LIMIT", "fuzzInterval", "hitReadLimit",
   "LEECH_THRESHOLD", "isLeechLapse", "leechConfig", "unsuspendAll",
@@ -40,6 +40,7 @@ const en = JSON.parse(readFileSync(join(here, "..", "i18n", "en.json"), "utf8"))
 const tr = {
   n: (v, decimals) => decimals === undefined ? String(v) : v.toFixed(decimals),
   f: (key, values) => G.fill(en[key], values),
+  percent: (fraction) => G.fill(en["stats.percent"], [String(G.percent(fraction))]),
   fn: (key, count, rest) => G.fill(en[key][count === 1 ? "one" : "other"], [String(count), ...(rest || [])]),
 }
 for (const [name, at] of [["formatInterval", 1], ["previewIntervals", 2], ["sectionLabel", 3]]) {
@@ -419,6 +420,10 @@ group("deck statistics")
 
   const empty = G.deckStats([], G.emptyProgress(), NOW, 20, 0)
   t("an empty deck is all zeroes, not NaN", empty.total === 0 && empty.ease === 0 && empty.retention === 0)
+  t("an unstarted deck says so instead of reporting zeroes",
+    G.healthLine(empty, "stats.lapsed", tr) === "no reviews yet")
+  t("a started deck reports ease, retention and lapses",
+    /^ease \d\.\d\d  ·  \d+% never relearned  ·  \d+ lapsed$/.test(G.healthLine(s, "stats.lapsed", tr)))
   t("percent formats a fraction", G.percent(0.8) === 80)
   t("percent clamps", G.percent(9) === 100 && G.percent(-1) === 0)
 }

@@ -98,6 +98,7 @@
   "stats.neverRelearned": "%1 never relearned",
   "stats.new": { "one": "%1 new", "other": "%1 new" },
   "stats.nextWeek": { "one": "%1 card over the next week", "other": "%1 cards over the next week" },
+  "stats.noReviews": "no reviews yet",
   "stats.now": "now",
   "stats.percent": "%1%",
   "stats.reviewCount": { "one": "%1 review", "other": "%1 reviews" },

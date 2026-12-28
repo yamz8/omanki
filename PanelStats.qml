@@ -302,11 +302,7 @@ Item {
         textFormat: Text.PlainText
         width: parent.width
         wrapMode: Text.Wrap
-        text: root.stats
-            ? [strings.f("stats.ease", [strings.n(root.stats.ease, 2)]),
-               strings.f("stats.neverRelearned", [strings.percent(root.stats.retention)]),
-               strings.fn("stats.lapsed", root.stats.lapsed)].join(Anki.SEPARATOR)
-            : ""
+        text: Anki.healthLine(root.stats, "stats.lapsed", strings)
         color: root.foreground
         opacity: 0.45
         font.family: root.fontFamily

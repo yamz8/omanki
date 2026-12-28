@@ -26,7 +26,8 @@ const code = Object.fromEntries([...qml, "Anki.js"].map((f) => [f, uncommented(r
 const all = Object.values(code).join("\n")
 
 const namespaces = [...new Set(Object.keys(en).map((k) => k.split(".")[0]))].join("|")
-const used = new Set([...all.matchAll(new RegExp(`"((?:${namespaces})\\.[A-Za-z]+)"`, "g"))].map((m) => m[1]))
+const KEY = new RegExp(`"((?:${namespaces})\\.[A-Za-z]+)"`, "g")
+const used = new Set([...all.matchAll(KEY)].map((m) => m[1]))
 for (const m of all.matchAll(/(?<!function )\bfailure\("([A-Za-z]+)"/g)) used.add("error." + m[1])
 
 console.log("\nthe code and the catalog agree")
@@ -41,7 +42,7 @@ t("counts are plural entries and nothing else is", wrong)
 
 const literals = []
 for (const f of qml)
-  for (const m of code[f].replace(/[!=]== "[^"]*"/g, "").matchAll(/\b(text|tooltipText|placeholderText|meta):[^\n]*"[^"\n]*[A-Za-z]{2,}[^"\n]*"/g))
+  for (const m of code[f].replace(/[!=]== "[^"]*"/g, "").replace(KEY, "").matchAll(/\b(text|tooltipText|placeholderText|meta):[^\n]*"[^"\n]*[A-Za-z]{2,}[^"\n]*"/g))
     if (!/strings\.|modelData/.test(m[0])) literals.push(`${f}: ${m[0].trim()}`)
 t("no surface shows a string written into the QML", literals)
 
