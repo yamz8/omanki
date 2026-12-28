@@ -83,6 +83,13 @@ DECK="$(resolve_deck)"
 DECK_BACKUP="$(mktemp)"
 [ -f "$DECK" ] && cp "$DECK" "$DECK_BACKUP"
 
+# The default deck is put back too, when it is not the one configured. A surface
+# that loses its settings falls back to it, and that is how the overlay once
+# left this script's cards in a deck the run never mentioned.
+DEFAULT_DECK="$HOME/.local/share/omanki/cards.json"
+DEFAULT_BACKUP="$(mktemp)"
+[ "$DEFAULT_DECK" != "$DECK" ] && [ -f "$DEFAULT_DECK" ] && cp "$DEFAULT_DECK" "$DEFAULT_BACKUP"
+
 CONFIG_BACKUP="$(mktemp)"
 [ -f "$CONFIG" ] && cp "$CONFIG" "$CONFIG_BACKUP"
 
@@ -102,11 +109,12 @@ STATE_EXISTED=no
 
 restore_files() {
   [ -s "$DECK_BACKUP" ] && cp "$DECK_BACKUP" "$DECK"
+  [ -s "$DEFAULT_BACKUP" ] && cp "$DEFAULT_BACKUP" "$DEFAULT_DECK"
   [ -s "$CONFIG_BACKUP" ] && cp "$CONFIG_BACKUP" "$CONFIG"
   # No backup to copy means there was nothing there to begin with, so the
   # honest restore is to take the soak's own progress away again.
   if [ "$STATE_EXISTED" = yes ]; then cp "$STATE_BACKUP" "$STATE"; else rm -f "$STATE"; fi
-  rm -f "$DECK_BACKUP" "$CONFIG_BACKUP" "$STATE_BACKUP"
+  rm -f "$DECK_BACKUP" "$DEFAULT_BACKUP" "$CONFIG_BACKUP" "$STATE_BACKUP"
 }
 trap restore_files EXIT INT TERM
 

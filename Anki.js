@@ -644,13 +644,20 @@ function hasAudio(cards) {
   return (cards || []).some(function(c) { return !!(c.frontAudioPath || c.backAudioPath) })
 }
 
+// A list, or what Qt makes of one. A list handed to an object as it is created
+// arrives as a sequence, which reads like an array and is not one: the shell
+// passes plugins their bar config that way, and Array.isArray says no to it.
+function isList(value) {
+  return !!value && typeof value === "object" && typeof value.length === "number"
+}
+
 // A tag is written twice — once in the deck, once in shell.json — and those
 // two are typed months apart, so matching ignores case and duplicates.
 function normalizeTags(wanted) {
   var out = []
   if (wanted === undefined || wanted === null) return out
 
-  var list = Array.isArray(wanted) ? wanted : [wanted]
+  var list = isList(wanted) ? wanted : [wanted]
   for (var i = 0; i < list.length; i++) {
     var t = text(list[i]).toLowerCase()
     if (t && out.indexOf(t) === -1) out.push(t)
@@ -1386,16 +1393,17 @@ function findEntry(config, id) {
 
   var layout = config.bar && config.bar.layout
   if (layout) {
-    var sections = ["left", "center", "right"]
-    for (var s = 0; s < sections.length; s++) {
-      var arr = layout[sections[s]]
-      if (!Array.isArray(arr)) continue
+    // Whatever sections the bar has, not a list of them kept here: a widget
+    // can also sit in the tray or beside the center.
+    for (var section in layout) {
+      var arr = layout[section]
+      if (!isList(arr)) continue
       for (var i = 0; i < arr.length; i++)
         if (arr[i] && arr[i].id === id) return arr[i]
     }
   }
 
-  if (Array.isArray(config.plugins)) {
+  if (isList(config.plugins)) {
     for (var p = 0; p < config.plugins.length; p++)
       if (config.plugins[p] && config.plugins[p].id === id) return config.plugins[p]
   }
