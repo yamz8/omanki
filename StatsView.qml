@@ -26,6 +26,8 @@ import "Anki.js" as Anki
 Item {
   id: root
 
+  Strings { id: strings }
+
   property var stats: null
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
@@ -45,9 +47,8 @@ Item {
   // The leech tab appears only once there is a leech. A deck with none is the
   // ordinary case and should not carry a tab explaining a thing that has not
   // happened.
-  readonly property var tabs: root.leeches > 0
-      ? ["DECK", "DUE", "TODAY", "LEECHES"]
-      : ["DECK", "DUE", "TODAY"]
+  readonly property var tabs: [strings.f("tab.deck"), strings.f("tab.due"), strings.f("tab.today")]
+      .concat(root.leeches > 0 ? [strings.f("tab.leeches")] : [])
 
   readonly property int count: root.tabs.length
 
@@ -80,7 +81,7 @@ Item {
         Text {
           id: deckCount
           textFormat: Text.PlainText
-          text: root.total + (root.total === 1 ? " card" : " cards")
+          text: strings.fn("stats.cards", root.total)
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.subtitle
@@ -89,7 +90,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           anchors.baseline: deckCount.baseline
-          text: root.total ? Anki.percent(root.seen / root.total) + " seen" : ""
+          text: root.total ? strings.f("stats.seen", [strings.percent(root.seen / root.total)]) : ""
           color: root.foreground
           opacity: 0.5
           font.family: root.fontFamily
@@ -136,10 +137,10 @@ Item {
 
         Repeater {
           model: [
-            { label: "mature",   key: "mature",   tone: root.accent,     alpha: 1.00 },
-            { label: "young",    key: "young",    tone: root.accent,     alpha: 0.55 },
-            { label: "learning", key: "learning", tone: root.urgent,     alpha: 0.85 },
-            { label: "unseen",   key: "fresh",    tone: root.foreground, alpha: 0.18 }
+            { label: "stats.mature", key: "mature",   tone: root.accent,     alpha: 1.00 },
+            { label: "stats.young", key: "young",    tone: root.accent,     alpha: 0.55 },
+            { label: "stats.learning", key: "learning", tone: root.urgent,     alpha: 0.85 },
+            { label: "stats.unseen", key: "fresh",    tone: root.foreground, alpha: 0.18 }
           ]
 
           Row {
@@ -158,7 +159,7 @@ Item {
 
             Text {
               textFormat: Text.PlainText
-              text: (root.stats ? (root.stats[modelData.key] || 0) : 0) + " " + modelData.label
+              text: strings.fn(modelData.label, root.stats ? (root.stats[modelData.key] || 0) : 0)
               color: root.foreground
               opacity: 0.55
               font.family: root.fontFamily
@@ -184,7 +185,7 @@ Item {
           if (!root.stats || !root.stats.forecast) return ""
           var n = 0
           for (var i = 0; i < root.stats.forecast.length; i++) n += root.stats.forecast[i]
-          return n + (n === 1 ? " card" : " cards") + " over the next week"
+          return strings.fn("stats.nextWeek", n)
         }
         color: root.foreground
         opacity: 0.55
@@ -224,7 +225,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: day.n > 0 ? String(day.n) : ""
+              text: day.n > 0 ? strings.n(day.n) : ""
               color: root.foreground
               opacity: 0.55
               font.family: root.fontFamily
@@ -253,7 +254,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: day.index === 0 ? "now" : "+" + day.index
+              text: day.index === 0 ? strings.f("stats.now") : "+" + strings.n(day.index)
               color: root.foreground
               opacity: 0.35
               font.family: root.fontFamily
@@ -284,7 +285,7 @@ Item {
         Text {
           id: answered
           textFormat: Text.PlainText
-          text: root.stats ? String(root.stats.answeredToday) : "0"
+          text: strings.n(root.stats ? root.stats.answeredToday : 0)
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.heading
@@ -293,7 +294,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           anchors.baseline: answered.baseline
-          text: (root.stats && root.stats.answeredToday === 1) ? "card answered today" : "cards answered today"
+          text: strings.fn("stats.answeredToday", root.stats ? root.stats.answeredToday : 0)
           color: root.foreground
           opacity: 0.5
           font.family: root.fontFamily
@@ -306,8 +307,8 @@ Item {
         width: parent.width
         wrapMode: Text.Wrap
         text: root.stats
-            ? root.stats.reviewsToday + (root.stats.reviewsToday === 1 ? " review" : " reviews")
-              + "  ·  " + root.stats.introducedToday + " new"
+            ? strings.fn("stats.reviewCount", root.stats.reviewsToday)
+              + Anki.SEPARATOR + strings.fn("stats.new", root.stats.introducedToday)
             : ""
         color: root.foreground
         opacity: 0.55
@@ -329,9 +330,9 @@ Item {
         width: parent.width
         wrapMode: Text.Wrap
         text: root.stats
-            ? "ease " + root.stats.ease.toFixed(2)
-              + "  ·  " + Anki.percent(root.stats.retention) + " never relearned"
-              + "  ·  " + root.stats.lapsed + (root.stats.lapsed === 1 ? " lapsed card" : " lapsed cards")
+            ? [strings.f("stats.ease", [strings.n(root.stats.ease, 2)]),
+               strings.f("stats.neverRelearned", [strings.percent(root.stats.retention)]),
+               strings.fn("stats.lapsedCards", root.stats.lapsed)].join(Anki.SEPARATOR)
             : ""
         color: root.foreground
         opacity: 0.5
@@ -345,7 +346,7 @@ Item {
         textFormat: Text.PlainText
         width: parent.width
         wrapMode: Text.Wrap
-        text: "A lifetime figure per card, not a rolling window."
+        text: strings.f("stats.lifetime")
         color: root.foreground
         opacity: 0.3
         font.family: root.fontFamily
@@ -371,12 +372,10 @@ Item {
         text: {
           var n = root.leeches
           var s = root.suspended
-          var head = n === 1
-              ? "1 card has lapsed enough to count as a leech"
-              : n + " cards have lapsed enough to count as a leech"
-          if (s === 0) return head + ". None are suspended."
-          if (s === n) return head + (n === 1 ? ", and it is suspended." : ", and all of them are suspended.")
-          return head + ", and " + s + " of them " + (s === 1 ? "is" : "are") + " suspended."
+          var tail = s === 0 ? strings.f("leech.noneSuspended")
+                   : s === n ? strings.fn("leech.allSuspended", n)
+                   : strings.fn("leech.someSuspended", s)
+          return strings.fn("leech.count", n) + " " + tail
         }
         color: root.foreground
         opacity: 0.6

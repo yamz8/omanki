@@ -14,6 +14,8 @@ Panel {
   moduleName: "yamz8.omanki"
   ipcTarget: "yamz8.omanki"
 
+  Strings { id: strings }
+
   // Bar widgets are handed their inline shell.json entry, so `setting()` from
   // the Panel base is all the config plumbing this surface needs.
   readonly property string deckPath: Anki.resolveDeck(root.setting("deck", ""), Quickshell.env("HOME"))
@@ -45,18 +47,20 @@ Panel {
   // statistics view it had neither, and said so by pointing at the overlay.
   function restoreLeeches() {
     var n = reviewer.restoreLeeches()
-    root.restoreNotice = n > 0
-        ? (n === 1 ? "1 card restored" : n + " cards restored")
-        : "No suspended cards to restore"
+    root.restoredCount = n
     restoreNoticeTimer.restart()
   }
 
-  property string restoreNotice: ""
+  // How many the last restore brought back; -1 when there is nothing to say.
+  property int restoredCount: -1
+  readonly property string restoreNotice: root.restoredCount < 0 ? ""
+      : root.restoredCount === 0 ? strings.f("leech.restoredNone")
+      : strings.fn("leech.restored", root.restoredCount)
 
   Timer {
     id: restoreNoticeTimer
     interval: 6000
-    onTriggered: root.restoreNotice = ""
+    onTriggered: root.restoredCount = -1
   }
 
   // Which statistics tab is showing. Held here because the strip that changes
@@ -99,14 +103,14 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.showCount && root.pending > 0 ? "󰘸 " + root.pending : "󰘸"
+    text: root.showCount && root.pending > 0 ? "󰘸 " + strings.n(root.pending) : "󰘸"
     fontSize: Style.bar.iconFont
     // Cards waiting is the whole signal; with none, the widget should recede
     // rather than sit at full strength all day.
     dimmed: root.pending === 0
     tooltipText: root.pending > 0
-        ? root.pending + " card" + (root.pending === 1 ? "" : "s") + " to review"
-        : "omanki — nothing due"
+        ? strings.fn("bar.pending", root.pending)
+        : strings.f("bar.nothingDue")
     onPressed: function(buttonCode) { root.toggle() }
   }
 
@@ -172,12 +176,12 @@ Panel {
           width: parent.width
           title: "omanki"
           meta: {
-            if (reviewer.phase === "loading") return "Loading"
-            if (reviewer.phase === "error") return "Deck error"
-            if (reviewer.phase === "empty") return "Empty deck"
+            if (reviewer.phase === "loading") return strings.f("hero.loading")
+            if (reviewer.phase === "error") return strings.f("hero.deckError")
+            if (reviewer.phase === "empty") return strings.f("hero.emptyDeck")
             var s = reviewer.stats
-            if (!s.pending) return s.total + " card" + (s.total === 1 ? "" : "s") + "  ·  all caught up"
-            return s.due + " due  ·  " + s.fresh + " new"
+            if (!s.pending) return strings.fn("stats.cards", s.total) + Anki.SEPARATOR + strings.f("hero.caughtUp")
+            return strings.fn("hero.due", s.due) + Anki.SEPARATOR + strings.fn("stats.new", s.fresh)
           }
           foreground: root.foreground
           fontFamily: root.fontFamily
@@ -202,7 +206,7 @@ Panel {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 visible: reviewer.answered > 0
-                text: "Done " + reviewer.answered
+                text: strings.fn("hero.answered", reviewer.answered)
                 color: root.foreground
                 opacity: 0.5
                 font.family: root.fontFamily
@@ -212,7 +216,7 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
-                text: String(root.pending)
+                text: strings.n(root.pending)
                 color: root.pending > 0 ? Commons.Color.accent : root.foreground
                 opacity: root.pending > 0 ? 1.0 : 0.4
                 font.family: root.fontFamily
@@ -241,8 +245,8 @@ Panel {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             text: root.mode === "stats"
-                ? "STATISTICS"
-                : Anki.sectionLabel(reviewer.phase, reviewer.currentState, root.tags)
+                ? strings.f("section.statistics")
+                : Anki.sectionLabel(reviewer.phase, reviewer.currentState, root.tags, strings)
             foreground: root.foreground
             fontFamily: root.fontFamily
           }
@@ -318,17 +322,21 @@ Panel {
           // where the restoring lives rather than offering a key it does not
           // have. Saying nothing would leave a card gone with no account of it.
           text: {
-            if (root.mode === "stats")
-              return (root.restoreNotice ? root.restoreNotice + "  ·  " : "")
-                  + "← → tabs  ·  s back to cards"
-                  + "  ·  esc close"
+            var hints = []
+            if (root.mode === "stats") {
+              if (root.restoreNotice) hints.push(root.restoreNotice)
+              hints.push(strings.f("hint.tabs"), strings.f("hint.backToCards"), strings.f("hint.close"))
+              return hints.join(Anki.SEPARATOR)
+            }
             // A card taken out mid-session says so here; the statistics are
             // now where it can be put back, rather than the overlay.
             if (reviewer.leechNotice)
-              return reviewer.leechNotice + "  ·  s statistics to restore"
-            return (reviewer.revealed ? "1-4 grade  ·  space good" : "space reveal")
-                + (reviewer.canUndo ? "  ·  u undo" : "")
-                + "  ·  s stats  ·  esc close"
+              return reviewer.leechNotice + Anki.SEPARATOR + strings.f("hint.statsToRestore")
+            if (reviewer.revealed) hints.push(strings.f("hint.grade"), strings.f("hint.good"))
+            else hints.push(strings.f("hint.reveal"))
+            if (reviewer.canUndo) hints.push(strings.f("hint.undo"))
+            hints.push(strings.f("hint.stats"), strings.f("hint.close"))
+            return hints.join(Anki.SEPARATOR)
           }
           color: root.foreground
           opacity: 0.4

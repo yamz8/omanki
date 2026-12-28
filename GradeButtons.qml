@@ -10,6 +10,8 @@ import qs.Ui
 Row {
   id: root
 
+  Strings { id: strings }
+
   property var reviewer: null
   property color foreground: Commons.Color.foreground
   property color urgent: Commons.Color.urgent
@@ -28,10 +30,10 @@ Row {
     // Good is the expected one and wears the accent. Hard and Easy stay
     // neutral rather than competing with them.
     model: [
-      { grade: "again", label: "Again", key: "1", tone: "urgent" },
-      { grade: "hard",  label: "Hard",  key: "2", tone: "muted"  },
-      { grade: "good",  label: "Good",  key: "3", tone: "accent" },
-      { grade: "easy",  label: "Easy",  key: "4", tone: "muted"  }
+      { grade: "again", label: strings.f("grade.again"), key: "1", tone: "urgent" },
+      { grade: "hard",  label: strings.f("grade.hard"), key: "2", tone: "muted"  },
+      { grade: "good",  label: strings.f("grade.good"), key: "3", tone: "accent" },
+      { grade: "easy",  label: strings.f("grade.easy"), key: "4", tone: "muted"  }
     ]
 
     Column {
