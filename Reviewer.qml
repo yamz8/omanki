@@ -26,6 +26,11 @@ Item {
   readonly property string deckRel: Anki.relativeToHome(root.deckPath, root.home)
   readonly property string progressRel:
       Anki.relativeToHome(root.stateDir + "/omanki.json", root.home)
+
+  // Where media filenames on a card resolve to. Same containment rule as the
+  // deck and progress files: outside home, nothing in it is trusted.
+  readonly property string mediaDir: Anki.mediaDirFor(root.deckPath)
+  readonly property string mediaRel: Anki.relativeToHome(root.mediaDir, root.home)
   property int newPerDay: 20
   // 0 means no cap. A limit you have not set should not be a limit of nothing.
   property int reviewsPerDay: 0
@@ -163,6 +168,8 @@ Item {
   // Coming back is the moment to pick up deck edits made while the panel was
   // closed, and to drop a card that was left face-up in the last session.
   onActiveChanged: {
+    root.heardId = ""
+    if (audio.item) audio.item.stop()
     if (root.active) {
       root.revealed = false
       root.answered = 0
@@ -201,10 +208,64 @@ Item {
 
     root.queue = queue
     root.revealed = false
+    root.autoplay()
   }
 
   function reveal() {
     if (root.phase === "reviewing") root.revealed = true
+  }
+
+  // Each face's clip plays once, when that face is first shown; `p` plays it
+  // again. This remembers which have been heard, by card id: a reload hands
+  // every card over as a new object, so watching `current` change would replay
+  // the clip on each one, and the closed panel reloads every minute.
+  property string heardId: ""
+  property bool heardFront: false
+  property bool heardBack: false
+
+  function autoplay() {
+    // Not for a card behind the statistics or the composer: it is heard when it
+    // is seen.
+    if (!root.active || !root.visible || !audio.item) return
+    if (root.heardId !== root.currentId) {
+      root.heardId = root.currentId
+      root.heardFront = false
+      root.heardBack = false
+      audio.item.stop()
+    }
+    if (!root.current) return
+    if (root.revealed ? root.heardBack : root.heardFront) return
+    if (root.revealed) root.heardBack = true
+    else root.heardFront = true
+    audio.item.play(root.revealed ? "back" : "front")
+  }
+
+  onRevealedChanged: if (root.revealed) root.autoplay()
+  onVisibleChanged: root.autoplay()
+
+  function replayAudio() {
+    if (!audio.item || !root.current) return
+    audio.item.play(root.revealed && root.current.backAudioPath ? "back" : "front")
+  }
+
+  Loader {
+    id: audio
+    active: Anki.hasAudio(root.deck)
+    source: "CardAudio.qml"
+  }
+
+  Binding {
+    target: audio.item
+    property: "front"
+    value: Anki.fileUrl(root.current ? root.current.frontAudioPath : "")
+    when: audio.item !== null
+  }
+
+  Binding {
+    target: audio.item
+    property: "back"
+    value: Anki.fileUrl(root.current ? root.current.backAudioPath : "")
+    when: audio.item !== null
   }
 
   // Space and Enter mean "show me the answer", then "I knew it" — the same two
@@ -308,6 +369,12 @@ Item {
     root.leechMarked = null
     leechNoticeTimer.stop()
 
+    // Both faces were heard a moment ago, so it comes back quietly.
+    root.heardId = last.id
+    root.heardFront = true
+    root.heardBack = true
+    if (audio.item) audio.item.stop()
+
     root.pinned = last.id
     root.rebuild()
     // After the rebuild, which clears it.
@@ -332,10 +399,12 @@ Item {
     // by not restarting it.
     root.deckRead = false
     root.progressRead = false
+    root.mediaRead = false
     if (!root.checkPaths()) {
       root.deck = []
       root.deckRead = true
       root.progressRead = true
+      root.mediaRead = true
       root.loaded = true
       root.rebuild()
       return
@@ -346,11 +415,15 @@ Item {
 
   property bool deckRead: false
   property bool progressRead: false
+  property bool mediaRead: false
+  property var mediaFilenames: []
+  property var unvettedCards: []
 
-  // The queue needs both files, and the two reads finish in whichever order
-  // they finish, so building it waits for the pair.
+  // The queue needs all three: both files, and — only when the deck actually
+  // references any — the media validation pass. They finish in whichever
+  // order they finish, so building it waits for the lot.
   function readFinished() {
-    if (!root.deckRead || !root.progressRead) return
+    if (!root.deckRead || !root.progressRead || !root.mediaRead) return
     root.loaded = true
     root.rebuild()
   }
@@ -363,14 +436,62 @@ Item {
       onStreamFinished: {
         // An absent deck is the first-run state, not an error; a deck that
         // exists but does not parse is one the user needs told about.
-        if (!text.trim()) {
-          root.deck = []
-        } else {
-          var parsed = Anki.parseDeck(text)
-          root.deck = parsed.cards
-          root.deckFailure = parsed.failure
-        }
+        var parsed = text.trim() ? Anki.parseDeck(text) : { cards: [], failure: null }
+        root.deckFailure = parsed.failure
         root.deckRead = true
+
+        // Only spun up when the deck actually points at media, and only when
+        // there is somewhere safe to look for it.
+        var names = root.mediaRel ? Anki.collectMediaFilenames(parsed.cards) : []
+        if (!names.length) {
+          root.deck = parsed.cards
+          root.mediaRead = true
+          root.readFinished()
+          return
+        }
+
+        // The cards wait for their paths rather than going in twice, which
+        // would blank the picture on screen, and cut its sound, on each reload.
+        root.unvettedCards = parsed.cards
+        root.mediaFilenames = names
+        // Reopened for every run, the same reason writer/merger do: a Process
+        // keeps stdinEnabled across runs, and onStarted below turns it off to
+        // signal EOF.
+        if (!mediaValidator.running) {
+          mediaValidator.stdinEnabled = true
+          mediaValidator.running = true
+        }
+      }
+    }
+  }
+
+  // One batched validation per deck load rather than one process per card per
+  // render: every filename any card refers to is sent down at once, and the
+  // answers come back matched to them by position. See MEDIA_VALIDATE_SH.
+  Process {
+    id: mediaValidator
+    // What this run was asked, which a deck read meanwhile must not change.
+    property var asked: []
+    command: ["sh", "-c", Anki.MEDIA_VALIDATE_SH, "omanki-media", root.home, root.mediaRel]
+    stdinEnabled: true
+    onStarted: {
+      asked = root.mediaFilenames
+      write(asked.join("\n") + "\n")
+      stdinEnabled = false
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var lines = text.split("\n")
+        var names = mediaValidator.asked
+        var map = {}
+        for (var i = 0; i < names.length && i < lines.length; i++) {
+          if (lines[i]) map[names[i]] = lines[i]
+        }
+
+        root.deck = Anki.attachMediaPaths(root.unvettedCards, map)
+        root.unvettedCards = []
+        root.mediaRead = true
         root.readFinished()
       }
     }
@@ -573,6 +694,25 @@ Item {
   }
 
   // ---------------------------------------------------------------- render
+  // As wide as the face allows but never larger than it is, and only as tall as
+  // it then draws, so nothing is stretched and no gap is left around it. With a
+  // clip on the card it leaves the corners to the speaker icons.
+  component CardImage: Image {
+    property string path: ""
+    readonly property bool besideIcons:
+        !!(root.current && (root.current.frontAudioPath || root.current.backAudioPath))
+    readonly property real room: parent.width - (besideIcons ? Style.space(56) : 0)
+
+    anchors.horizontalCenter: parent.horizontalCenter
+    width: Math.min(implicitWidth, room)
+    height: implicitWidth > 0 ? Math.min(Style.space(240), width * implicitHeight / implicitWidth) : 0
+    fillMode: Image.PreserveAspectFit
+    asynchronous: true
+    cache: false
+    visible: path !== ""
+    source: Anki.fileUrl(path)
+  }
+
   implicitHeight: content.implicitHeight
 
   Column {
@@ -596,6 +736,8 @@ Item {
         width: parent.width - Style.spacing.lg * 2
         spacing: Style.spacing.md
 
+        CardImage { path: root.current ? root.current.frontImagePath || "" : "" }
+
         Text {
           textFormat: Text.PlainText
           width: parent.width
@@ -615,6 +757,8 @@ Item {
           visible: root.revealed
           color: Util.alpha(root.foreground, 0.15)
         }
+
+        CardImage { path: root.revealed && root.current ? root.current.backImagePath || "" : "" }
 
         Text {
           textFormat: Text.PlainText
@@ -638,6 +782,51 @@ Item {
           opacity: 0.35
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
+        }
+      }
+
+      // The only sign a face has audio at all: a clip that autoplays and
+      // finishes in under a second leaves nothing else to notice it by.
+      // Doubles as a replay button, the mouse's equivalent of `p`. Anchored
+      // to the card's own corners rather than sitting in the text column, so
+      // it reads as a badge on the card and not as another line of content.
+      Text {
+        textFormat: Text.PlainText
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: Style.spacing.md
+        visible: !!(root.current && root.current.frontAudioPath)
+        text: "󰕾"
+        color: root.foreground
+        opacity: 0.5
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.subtitle
+
+        MouseArea {
+          anchors.fill: parent
+          anchors.margins: Style.space(-6)
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.replayAudio()
+        }
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.margins: Style.spacing.md
+        visible: root.revealed && !!(root.current && root.current.backAudioPath)
+        text: "󰕾"
+        color: root.accent
+        opacity: 0.5
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.subtitle
+
+        MouseArea {
+          anchors.fill: parent
+          anchors.margins: Style.space(-6)
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.replayAudio()
         }
       }
     }

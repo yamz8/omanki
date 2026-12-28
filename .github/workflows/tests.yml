@@ -33,6 +33,13 @@ jobs:
       - name: Rendering-safety tests
         run: node tests/rendering.test.mjs
 
+      # Media filenames on a card are validated the same way the deck and
+      # progress files are — refused before any process runs if they cannot
+      # possibly be safe, then checked for real against a temp directory with
+      # MEDIA_VALIDATE_SH, itself run as plain sh.
+      - name: Media-card tests
+        run: node tests/media.test.mjs
+
       # The .apkg converter is standard-library Python. 3.14 is used because
       # its stdlib has zstd, which the newer package layout needs; the test
       # skips that case on older interpreters.
