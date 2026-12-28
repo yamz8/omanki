@@ -28,11 +28,24 @@ const EXPORTS = [
   "resolveDeck", "sanePerDay", "normalizeTags", "filterByTags", "sectionLabel", "promote", "UNDO_DEPTH",
   "READ_SH", "WRITE_SH", "relativeToHome", "READ_LIMIT", "fuzzInterval", "hitReadLimit",
   "LEECH_THRESHOLD", "isLeechLapse", "leechConfig", "unsuspendAll",
-  "daysLate", "constrainIvl", "HARD_MULTIPLIER", "EASY_BONUS",
+  "fill", "daysLate", "constrainIvl", "HARD_MULTIPLIER", "EASY_BONUS",
   "LAPSE_PERCENT", "lapseFactor",
 ]
 const G = {}
 new Function("exports", `${src}\nfor (const k of ${JSON.stringify(EXPORTS)}) exports[k] = eval(k)`)(G)
+
+// The words come from the catalog that ships, so these check what an English
+// reader sees. This is Strings.qml's f(), fn() and n() without the shell.
+const en = JSON.parse(readFileSync(join(here, "..", "i18n", "en.json"), "utf8"))
+const tr = {
+  n: (v, decimals) => decimals === undefined ? String(v) : v.toFixed(decimals),
+  f: (key, values) => G.fill(en[key], values),
+  fn: (key, count, rest) => G.fill(en[key][count === 1 ? "one" : "other"], [String(count), ...(rest || [])]),
+}
+for (const [name, at] of [["formatInterval", 1], ["previewIntervals", 2], ["sectionLabel", 3]]) {
+  const inner = G[name]
+  G[name] = (...args) => { args[at] = tr; return inner(...args) }
+}
 
 let pass = 0, fail = 0
 const t = (name, cond) => {
@@ -406,8 +419,8 @@ group("deck statistics")
 
   const empty = G.deckStats([], G.emptyProgress(), NOW, 20, 0)
   t("an empty deck is all zeroes, not NaN", empty.total === 0 && empty.ease === 0 && empty.retention === 0)
-  t("percent formats a fraction", G.percent(0.8) === "80%")
-  t("percent clamps", G.percent(9) === "100%" && G.percent(-1) === "0%")
+  t("percent formats a fraction", G.percent(0.8) === 80)
+  t("percent clamps", G.percent(9) === 100 && G.percent(-1) === 0)
 }
 
 group("adding a card to the deck")

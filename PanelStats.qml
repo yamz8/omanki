@@ -25,6 +25,8 @@ import "Anki.js" as Anki
 Item {
   id: root
 
+  Strings { id: strings }
+
   property var stats: null
   property color foreground: Commons.Color.foreground
   property color accent: Commons.Color.accent
@@ -46,9 +48,8 @@ Item {
   // The leech tab appears only once there is a leech, the way the overlay's
   // leech section does. A tab that is empty whenever you look at it is a tab
   // that teaches you not to look.
-  readonly property var tabs: root.leeches > 0
-      ? ["DECK", "DUE", "TODAY", "LEECHES"]
-      : ["DECK", "DUE", "TODAY"]
+  readonly property var tabs: [strings.f("tab.deck"), strings.f("tab.due"), strings.f("tab.today")]
+      .concat(root.leeches > 0 ? [strings.f("tab.leeches")] : [])
 
   readonly property int count: root.tabs.length
 
@@ -82,7 +83,7 @@ Item {
         Text {
           textFormat: Text.PlainText
           anchors.baseline: pct.baseline
-          text: root.total + (root.total === 1 ? " card" : " cards")
+          text: strings.fn("stats.cards", root.total)
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.subtitle
@@ -91,7 +92,7 @@ Item {
         Text {
           id: pct
           textFormat: Text.PlainText
-          text: root.total ? Anki.percent(root.seen / root.total) + " seen" : ""
+          text: root.total ? strings.f("stats.seen", [strings.percent(root.seen / root.total)]) : ""
           color: root.foreground
           opacity: 0.5
           font.family: root.fontFamily
@@ -140,17 +141,17 @@ Item {
 
         Repeater {
           model: [
-            { label: "mature",   key: "mature" },
-            { label: "young",    key: "young" },
-            { label: "learning", key: "learning" },
-            { label: "unseen",   key: "fresh" }
+            { label: "stats.mature", key: "mature" },
+            { label: "stats.young", key: "young" },
+            { label: "stats.learning", key: "learning" },
+            { label: "stats.unseen", key: "fresh" }
           ]
 
           Text {
             required property var modelData
             textFormat: Text.PlainText
             width: (parent.width - Style.spacing.md) / 2
-            text: (root.stats ? (root.stats[modelData.key] || 0) : 0) + " " + modelData.label
+            text: strings.fn(modelData.label, root.stats ? (root.stats[modelData.key] || 0) : 0)
             color: root.foreground
             opacity: 0.55
             font.family: root.fontFamily
@@ -173,7 +174,7 @@ Item {
           if (!root.stats || !root.stats.forecast) return ""
           var n = 0
           for (var i = 0; i < root.stats.forecast.length; i++) n += root.stats.forecast[i]
-          return n + (n === 1 ? " card" : " cards") + " over the next week"
+          return strings.fn("stats.nextWeek", n)
         }
         color: root.foreground
         opacity: 0.55
@@ -212,7 +213,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: day.n > 0 ? String(day.n) : ""
+              text: day.n > 0 ? strings.n(day.n) : ""
               color: root.foreground
               opacity: 0.55
               font.family: root.fontFamily
@@ -241,7 +242,7 @@ Item {
               textFormat: Text.PlainText
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: day.index === 0 ? "now" : "+" + day.index
+              text: day.index === 0 ? strings.f("stats.now") : "+" + strings.n(day.index)
               color: root.foreground
               opacity: 0.35
               font.family: root.fontFamily
@@ -264,9 +265,9 @@ Item {
 
         Repeater {
           model: [
-            { label: "ANSWERED", key: "answeredToday" },
-            { label: "NEW",      key: "introducedToday" },
-            { label: "REVIEWS",  key: "reviewsToday" }
+            { label: strings.f("stats.answered"), key: "answeredToday" },
+            { label: strings.f("stats.introduced"), key: "introducedToday" },
+            { label: strings.f("stats.reviews"), key: "reviewsToday" }
           ]
 
           Column {
@@ -276,7 +277,7 @@ Item {
 
             Text {
               textFormat: Text.PlainText
-              text: root.stats ? String(root.stats[modelData.key] || 0) : "0"
+              text: strings.n(root.stats ? (root.stats[modelData.key] || 0) : 0)
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.title
@@ -302,9 +303,9 @@ Item {
         width: parent.width
         wrapMode: Text.Wrap
         text: root.stats
-            ? "ease " + root.stats.ease.toFixed(2)
-              + "  ·  " + Anki.percent(root.stats.retention) + " never relearned"
-              + "  ·  " + root.stats.lapsed + " lapsed"
+            ? [strings.f("stats.ease", [strings.n(root.stats.ease, 2)]),
+               strings.f("stats.neverRelearned", [strings.percent(root.stats.retention)]),
+               strings.fn("stats.lapsed", root.stats.lapsed)].join(Anki.SEPARATOR)
             : ""
         color: root.foreground
         opacity: 0.45
@@ -327,12 +328,10 @@ Item {
         text: {
           var n = root.leeches
           var s = root.suspended
-          var head = n === 1
-              ? "1 card has lapsed enough to count as a leech"
-              : n + " cards have lapsed enough to count as a leech"
-          if (s === 0) return head + ". None are suspended."
-          if (s === n) return head + (n === 1 ? ", and it is suspended." : ", and all of them are suspended.")
-          return head + ", and " + s + " of them " + (s === 1 ? "is" : "are") + " suspended."
+          var tail = s === 0 ? strings.f("leech.noneSuspended")
+                   : s === n ? strings.fn("leech.allSuspended", n)
+                   : strings.fn("leech.someSuspended", s)
+          return strings.fn("leech.count", n) + " " + tail
         }
         color: root.foreground
         opacity: 0.6
@@ -345,7 +344,7 @@ Item {
       // the way back belongs here too.
       Button {
         visible: root.suspended > 0
-        text: root.suspended === 1 ? "Restore 1 card" : "Restore " + root.suspended + " cards"
+        text: strings.fn("leech.restore", root.suspended)
         bordered: true
         foreground: root.foreground
         accent: root.accent
