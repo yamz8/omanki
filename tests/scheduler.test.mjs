@@ -595,6 +595,16 @@ group("settings are read from wherever the plugin is configured")
   t("from the plugins list",
     G.findEntry({ plugins: [{ id, newPerDay: 7 }] }, id).newPerDay === 7)
   t("absent is an empty object", Object.keys(G.findEntry({}, id)).length === 0)
+  for (const section of ["left", "center", "centerBegin", "centerEnd", "tray"])
+    t(`from the bar's ${section} section`,
+      G.findEntry({ bar: { layout: { right: [], [section]: [{ id, newPerDay: 5 }] } } }, id).newPerDay === 5)
+
+  // What the shell really hands the overlay: lists that index and count like
+  // arrays, and are not arrays.
+  const sequence = (...items) => Object.assign(Object.create(null), items, { length: items.length })
+  const found = G.findEntry({ bar: { layout: { tray: sequence({ id, tags: sequence("Verbs", "food") }) } } }, id)
+  t("from a Qt sequence", found.id === id)
+  t("and its tags are read as a list", G.normalizeTags(found.tags).join(",") === "verbs,food")
 }
 
 group("settings resolution is shared by both surfaces")
