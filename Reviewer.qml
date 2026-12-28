@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import "Anki.js" as Anki
 
 // The study session: owns the deck, the scheduling progress, and the queue,
@@ -9,6 +10,8 @@ import "Anki.js" as Anki
 // and drives it with reveal()/answer(); everything else lives here.
 Item {
   id: root
+
+  Strings { id: strings }
 
   // Absolute path to the deck the user authors, and the directory the
   // scheduling progress is written to.
@@ -54,9 +57,14 @@ Item {
   // a card revealed while nobody is looking at it.
   property bool active: false
 
-  property color foreground: Color.foreground
-  property color accent: Color.accent
-  property color urgent: Color.urgent
+  // Whether to keep the numbers current while off screen. The bar shows a count
+  // that way and needs it; a surface that shows nothing when closed does not,
+  // and catches up from disk when it opens.
+  property bool liveWhenClosed: true
+
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
+  property color urgent: Commons.Color.urgent
   property string fontFamily: Style.font.family
 
   // How big the card reads and how much room it holds are the host's call, the
@@ -72,7 +80,8 @@ Item {
   readonly property var cards: Anki.filterByTags(root.deck, root.tags)
   property var progress: Anki.emptyProgress()
   property var queue: []
-  property string deckError: ""
+  // The { code, values } of what is wrong with the deck, or null.
+  property var deckFailure: null
   property bool loaded: false
 
   // Answered in this sitting, which is the only number that tells you whether
@@ -104,7 +113,7 @@ Item {
   // loading | error | empty | reviewing | waiting | done
   readonly property string phase: {
     if (!root.loaded) return "loading"
-    if (root.deckError) return "error"
+    if (root.deckFailure) return "error"
     if (root.current) return "reviewing"
     if (!root.cards.length) return "empty"
     if (root.stats.waiting > 0) return "waiting"
@@ -114,10 +123,10 @@ Item {
   // Re-evaluated as `now` ticks, so an idle session counts down rather than
   // showing whatever the gap was when the last card was answered.
   readonly property string untilNext:
-      root.stats.nextDue ? Anki.formatInterval(root.stats.nextDue - root.now) : ""
+      root.stats.nextDue ? Anki.formatInterval(root.stats.nextDue - root.now, strings) : ""
 
   readonly property var preview: root.current
-      ? Anki.previewIntervals(root.currentState, root.now)
+      ? Anki.previewIntervals(root.currentState, root.now, strings)
       : ({ again: "", hard: "", good: "", easy: "" })
 
   // Recomputed whenever the deck, the progress, or the clock moves, which is
@@ -128,21 +137,25 @@ Item {
   signal graded(string grade)
   signal cardAdded()
 
-  // Empty unless the last attempt to add a card failed, in which case it says
+  // Unset unless the last attempt to add a card failed, in which case it says
   // why and the composer keeps what was typed.
-  property string addError: ""
+  property var addFailure: null
+  readonly property string addError: strings.problem(root.addFailure)
   property bool adding: false
 
   // Set when the last answer turned a card into a leech, and cleared a few
   // seconds later. A card that silently disappears from the rotation is the
   // one thing about leeches that would read as a bug rather than a decision,
   // so the surface says it happened at the moment it happens.
-  property string leechNotice: ""
+  property var leechMarked: null
+  readonly property string leechNotice: root.leechMarked
+      ? strings.fn(root.leechMarked.suspended ? "leech.suspended" : "leech.marked", root.leechMarked.lapses)
+      : ""
 
   Timer {
     id: leechNoticeTimer
     interval: 6000
-    onTriggered: root.leechNotice = ""
+    onTriggered: root.leechMarked = null
   }
 
   Component.onCompleted: root.reload()
@@ -215,9 +228,7 @@ Item {
     // Only on the answer that makes one. A card already marked stays marked,
     // and re-answering it must not announce the same thing again.
     if (after.leech && !before.leech) {
-      root.leechNotice = after.suspended
-          ? "Leech — suspended after " + after.lapses + " lapses"
-          : "Leech — forgotten " + after.lapses + " times"
+      root.leechMarked = { suspended: after.suspended, lapses: after.lapses }
       leechNoticeTimer.restart()
     }
 
@@ -294,7 +305,7 @@ Item {
     // Undoing the lapse that made a leech takes the mark back with it, since
     // the whole prior state is restored — so a notice still on screen would be
     // describing something that no longer happened.
-    root.leechNotice = ""
+    root.leechMarked = null
     leechNoticeTimer.stop()
 
     root.pinned = last.id
@@ -308,10 +319,10 @@ Item {
   // the surface can say what is wrong instead of showing an empty deck.
   function checkPaths() {
     if (!root.deckRel) {
-      root.deckError = "Deck must be inside your home directory"
+      root.deckFailure = Anki.failure("outsideHome")
       return false
     }
-    root.deckError = ""
+    root.deckFailure = null
     return true
   }
 
@@ -354,11 +365,10 @@ Item {
         // exists but does not parse is one the user needs told about.
         if (!text.trim()) {
           root.deck = []
-          if (!root.deckError) root.deckError = ""
         } else {
           var parsed = Anki.parseDeck(text)
           root.deck = parsed.cards
-          root.deckError = parsed.error
+          root.deckFailure = parsed.failure
         }
         root.deckRead = true
         root.readFinished()
@@ -473,16 +483,17 @@ Item {
   //
   // The reason only, never the card: these strings are fixed messages from
   // appendCard, and a front typed into a flashcard has no business in the
-  // journal.
-  function refuseAdd(reason) {
-    root.addError = reason
+  // journal. The log keeps the English; the composer shows the failure in the
+  // language the desktop is in.
+  function refuseAdd(reason, failure) {
+    root.addFailure = failure
     root.adding = false
     console.log("omanki: add refused: " + reason)
   }
 
   function addCard(front, back, tags) {
     if (root.adding) return
-    root.addError = ""
+    root.addFailure = null
     root.adding = true
     root.pendingCard = { front: front, back: back, tags: tags }
     deckEditReader.running = true
@@ -500,7 +511,7 @@ Item {
 
         var result = Anki.appendCard(text, card.front, card.back, card.tags)
         if (result.error) {
-          root.refuseAdd(result.error)
+          root.refuseAdd(result.error, result.failure)
           return
         }
 
@@ -524,7 +535,7 @@ Item {
     onExited: function(code) {
       root.adding = false
       if (code !== 0) {
-        root.refuseAdd("Could not write the deck (" + code + ")")
+        root.refuseAdd("Could not write the deck (" + code + ")", Anki.failure("write", [code]))
         return
       }
       // Re-read so the new card joins the session it was written for.
@@ -542,9 +553,10 @@ Item {
   // the bar's count honest. Cards come due on a clock nobody is watching, and
   // the other surface writes progress this one has never seen — without this
   // the count would freeze at whatever it was when the surface last closed.
+  // Only a host with something to show while closed asks for it.
   Timer {
     interval: root.active ? 1000 : 60000
-    running: root.loaded
+    running: root.loaded && (root.active || root.liveWhenClosed)
     repeat: true
     onTriggered: {
       if (!root.active) {
@@ -621,7 +633,7 @@ Item {
           width: parent.width
           visible: !root.revealed
           horizontalAlignment: Text.AlignHCenter
-          text: "space to reveal"
+          text: strings.f("session.reveal")
           color: root.foreground
           opacity: 0.35
           font.family: root.fontFamily
@@ -644,8 +656,8 @@ Item {
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
       text: {
-        if (root.phase === "loading") return "Loading deck…"
-        if (root.phase === "error") return root.deckError + "\n" + root.deckPath
+        if (root.phase === "loading") return strings.f("session.loading")
+        if (root.phase === "error") return strings.problem(root.deckFailure) + "\n" + root.deckPath
 
         // An empty session means one of two different things, and sending
         // someone to edit a deck that is actually full would be a wild goose
@@ -656,20 +668,19 @@ Item {
         // saves going back to the README to learn it exists.
         if (root.phase === "empty") {
           return root.deck.length
-              ? "No cards match #" + Anki.normalizeTags(root.tags).join(" #") + ".\n"
-                + root.deck.length + " card" + (root.deck.length === 1 ? "" : "s") + " in the deck."
-              : "No cards yet.\nAdd some to " + root.deckPath
-                + "\nor copy cards.example.json from the plugin folder."
+              ? strings.fn("empty.filtered", root.deck.length, ["#" + Anki.normalizeTags(root.tags).join(" #")])
+              : strings.f("empty.noDeck", [root.deckPath])
         }
 
-        if (root.phase === "waiting") return "Nothing due right now.\n"
-            + root.stats.waiting + " card" + (root.stats.waiting === 1 ? "" : "s")
-            + " still learning — next in " + root.untilNext + "."
+        if (root.phase === "waiting")
+          return strings.fn("session.waiting", root.stats.waiting, [root.untilNext])
 
         var done = root.answered > 0
-            ? "Done for now — " + root.answered + " reviewed."
-            : "Nothing due."
-        return root.stats.nextDue ? done + "\nNext card in " + root.untilNext + "." : done
+            ? strings.fn("session.done", root.answered)
+            : strings.f("session.nothingDue")
+        return root.stats.nextDue
+            ? done + "\n" + strings.f("session.nextCard", [root.untilNext])
+            : done
       }
     }
   }

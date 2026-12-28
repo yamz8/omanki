@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Anki.js" as Anki
 
@@ -14,13 +15,18 @@ import "Anki.js" as Anki
 Column {
   id: root
 
+  Strings { id: strings }
+
   // Every card, not the tag-filtered session: a lookup is about the deck, and a
   // card hidden by today's filter is still something you may want to find.
   property var cards: []
+  // Only read, to mark a card that has been taken out of the rotation: found
+  // here and never asked, it would otherwise look like any other.
+  property var progress: ({})
   property int listHeight: Style.space(360)
 
-  property color foreground: Color.foreground
-  property color accent: Color.accent
+  property color foreground: Commons.Color.foreground
+  property color accent: Commons.Color.accent
   property string fontFamily: Style.font.family
 
   signal dismissed()
@@ -66,7 +72,7 @@ Column {
   TextField {
     id: queryField
     width: parent.width
-    placeholderText: "Search the deck"
+    placeholderText: strings.f("browse.search")
     foreground: root.foreground
     accent: root.accent
     font.family: root.fontFamily
@@ -87,8 +93,8 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     text: queryField.text.trim()
-        ? root.results.length + " of " + root.cards.length + " card" + (root.cards.length === 1 ? "" : "s")
-        : root.cards.length + " card" + (root.cards.length === 1 ? "" : "s")
+        ? strings.fn("browse.matches", root.cards.length, [strings.n(root.results.length)])
+        : strings.fn("stats.cards", root.cards.length)
     color: root.foreground
     opacity: 0.5
     font.family: root.fontFamily
@@ -99,6 +105,9 @@ Column {
     id: list
     width: parent.width
     height: root.listHeight
+    // Nothing to list is nothing to hold room for, or the line saying so would
+    // sit under half a screen of empty space.
+    visible: root.results.length > 0
     clip: true
     spacing: Style.space(2)
     model: root.results
@@ -150,8 +159,11 @@ Column {
         Text {
           textFormat: Text.PlainText
           width: parent.width
-          visible: row.modelData.tags.length > 0
-          text: "#" + row.modelData.tags.join("  #")
+          readonly property bool suspended: Anki.stateFor(root.progress, row.modelData.id).suspended === true
+          visible: text !== ""
+          text: (suspended ? [strings.f("browse.suspended")] : [])
+              .concat(row.modelData.tags.length ? ["#" + row.modelData.tags.join("  #")] : [])
+              .join(Anki.SEPARATOR)
           color: root.foreground
           opacity: 0.4
           font.family: root.fontFamily
@@ -166,7 +178,7 @@ Column {
     width: parent.width
     visible: root.results.length === 0
     horizontalAlignment: Text.AlignHCenter
-    text: root.cards.length ? "No card matches." : "The deck is empty."
+    text: root.cards.length ? strings.f("browse.noMatch") : strings.f("browse.emptyDeck")
     color: root.foreground
     opacity: 0.55
     font.family: root.fontFamily
@@ -177,7 +189,8 @@ Column {
     textFormat: Text.PlainText
     width: parent.width
     horizontalAlignment: Text.AlignHCenter
-    text: "type to filter  ·  ↑ ↓ move  ·  esc back to review"
+    wrapMode: Text.Wrap
+    text: strings.f("browse.hint")
     color: root.foreground
     opacity: 0.4
     font.family: root.fontFamily
